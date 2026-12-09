@@ -203,6 +203,8 @@ Tidak ada login atau password. Browser "mengingat" warungnya lewat kode (token) 
 
 ## 5. Struktur Repository
 
+Penjelasan **setiap folder dan file** satu per satu ada di [`struktur-file.md`](struktur-file.md).
+
 ```
 Awan-PWA-AWS/
 ├── be/                      Backend (Express)
@@ -225,7 +227,7 @@ Awan-PWA-AWS/
 │   ├── public/              favicon & ikon PWA
 │   ├── vite.config.js       konfigurasi build & PWA
 │   └── .env.production      URL backend untuk build production
-└── docs/                    dokumentasi
+└── docs/                    dokumentasi (panduan, alur sistem, struktur file)
 ```
 
 ---
