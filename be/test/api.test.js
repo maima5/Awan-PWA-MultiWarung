@@ -1,7 +1,15 @@
 // Test API end-to-end. Jalankan: npm test
-// Data di-reset ke seed sebelum setiap test.
+// Semua test di file ini memakai workspace DEMO (header X-Warung-Mode: demo).
+// Data demo di-reset ke seed sebelum setiap test.
 const { test, describe, before, after, beforeEach } = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+
+// Folder data sementara: mode demo tidak boleh menulis apa pun ke sini
+const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'warung-api-test-'))
+process.env.DATA_DIR = DATA_DIR
 
 const app = require('../src/app')
 const { db, reset } = require('../src/data/store')
@@ -16,14 +24,20 @@ before(async () => {
   baseUrl = `http://127.0.0.1:${server.address().port}/api`
 })
 
-after(() => server.close())
+after(() => {
+  server.close()
+  fs.rmSync(DATA_DIR, { recursive: true, force: true })
+})
 
 beforeEach(() => reset())
 
 async function call(method, path, body) {
   const res = await fetch(baseUrl + path, {
     method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers: {
+      'X-Warung-Mode': 'demo',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+    },
     body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body)
   })
   return { status: res.status, body: await res.json() }
@@ -752,11 +766,12 @@ describe('F2. Tanggal mengikuti hari ini (WIB)', () => {
 
 describe('F3. Dashboard selalu data terbaru', () => {
   test('response API tidak boleh di-cache dan last_updated berubah tiap request', async () => {
-    const r1 = await fetch(`${baseUrl}/dashboard`)
+    const demo = { headers: { 'X-Warung-Mode': 'demo' } }
+    const r1 = await fetch(`${baseUrl}/dashboard`, demo)
     assert.equal(r1.headers.get('cache-control'), 'no-store')
     const b1 = await r1.json()
     await new Promise((r) => setTimeout(r, 15))
-    const b2 = await (await fetch(`${baseUrl}/dashboard`)).json()
+    const b2 = await (await fetch(`${baseUrl}/dashboard`, demo)).json()
     assert.notEqual(b1.data.last_updated, b2.data.last_updated)
   })
 })

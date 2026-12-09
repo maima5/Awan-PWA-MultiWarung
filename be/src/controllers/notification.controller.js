@@ -4,7 +4,6 @@
 //   due_soon  : kasbon belum lunas, jatuh tempo hari ini atau besok
 //   low_stock : stok barang <= stok minimum
 // Urutan: overdue, due_soon, low_stock.
-const { db } = require('../data/store')
 const { ok } = require('../utils/response')
 const { today, addDays } = require('../utils/date')
 const { isLowStock, debtCustomerName } = require('../services/views')
@@ -16,6 +15,7 @@ const tanggal = (iso) =>
 const daysBetween = (from, to) => Math.round((new Date(`${to}T00:00:00Z`) - new Date(`${from}T00:00:00Z`)) / 86400000)
 
 exports.list = (req, res) => {
+  const { db } = req
   const now = today()
   const tomorrow = addDays(now, 1)
   const unpaid = db.debts
@@ -29,7 +29,7 @@ exports.list = (req, res) => {
       return {
         id: `overdue-${d.id}`,
         type: 'overdue',
-        title: debtCustomerName(d) ?? 'Pelanggan dihapus',
+        title: debtCustomerName(db, d) ?? 'Pelanggan dihapus',
         message: `Kasbon ${rupiah(d.amount)} lewat tempo ${late} hari (jatuh tempo ${tanggal(d.due_date)})`,
         link: '/kasbon?status=lewat-tempo'
       }
@@ -40,7 +40,7 @@ exports.list = (req, res) => {
     .map((d) => ({
       id: `due_soon-${d.id}`,
       type: 'due_soon',
-      title: debtCustomerName(d) ?? 'Pelanggan dihapus',
+      title: debtCustomerName(db, d) ?? 'Pelanggan dihapus',
       message: `Kasbon ${rupiah(d.amount)} jatuh tempo ${d.due_date === now ? 'hari ini' : 'besok'}`,
       link: '/kasbon?status=belum-lunas'
     }))

@@ -1,5 +1,4 @@
 // Fitur 2: Barang
-const { db } = require('../data/store')
 const { ok, created } = require('../utils/response')
 const { badRequest, conflict } = require('../utils/httpError')
 const {
@@ -15,6 +14,7 @@ const { productView, isLowStock } = require('../services/views')
 const { validateProduct, buildProduct } = require('../services/productRules')
 
 exports.list = (req, res) => {
+  const { db } = req
   const { page, perPage } = parsePagination(req.query)
   const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : ''
   const categoryId = isBlank(req.query.category_id)
@@ -27,29 +27,32 @@ exports.list = (req, res) => {
     .filter((p) => !search || p.name.toLowerCase().includes(search))
     .filter((p) => categoryId === null || p.category_id === categoryId)
     .filter((p) => !lowOnly || isLowStock(p))
-    .map(productView)
+    .map((row) => productView(db, row))
 
   const { items, meta } = paginate(rows, page, perPage)
   ok(res, items, meta)
 }
 
 exports.detail = (req, res) => {
-  ok(res, productView(findById(db.products, req.params.id, 'Barang')))
+  const { db } = req
+  ok(res, productView(db, findById(db.products, req.params.id, 'Barang')))
 }
 
 // Barang baru selalu stok 0. Field stock dari client DIABAIKAN:
 // stok hanya bertambah lewat Barang Masuk, dan berkurang lewat Barang Keluar / Kasbon.
 exports.create = (req, res) => {
-  const data = validateProduct(getBody(req))
-  const product = buildProduct(data)
+  const { db } = req
+  const data = validateProduct(db, getBody(req))
+  const product = buildProduct(db, data)
   db.products.push(product)
-  created(res, productView(product))
+  created(res, productView(db, product))
 }
 
 exports.update = (req, res) => {
+  const { db } = req
   const product = findById(db.products, req.params.id, 'Barang')
   const body = getBody(req)
-  const data = validateProduct(body, product.id)
+  const data = validateProduct(db, body, product.id)
 
   // Stok hanya boleh berubah lewat transaksi. Nilai yang sama (form kirim ulang) tetap diterima.
   if (!isBlank(body.stock) && toInt(body.stock) !== product.stock) {
@@ -60,10 +63,11 @@ exports.update = (req, res) => {
   }
 
   Object.assign(product, data)
-  ok(res, productView(product))
+  ok(res, productView(db, product))
 }
 
 exports.remove = (req, res) => {
+  const { db } = req
   const product = findById(db.products, req.params.id, 'Barang')
   const entries = db.stock_entries.filter((e) => e.product_id === product.id).length
   if (entries > 0) {
@@ -89,5 +93,5 @@ exports.remove = (req, res) => {
     if (item.product_id === product.id) item.product_id = null
   }
   db.products.splice(db.products.indexOf(product), 1)
-  ok(res, productView(product))
+  ok(res, productView(db, product))
 }

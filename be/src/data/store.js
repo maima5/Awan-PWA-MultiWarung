@@ -1,16 +1,6 @@
-// Penyimpanan in-memory. Semua controller membaca/mengubah objek `db` ini.
-// Tidak ada penulisan ke file atau database.
-const buildSeed = require('./seed')
+// Akses cepat ke workspace DEMO (data contoh Bu Santi, in-memory dari seed.js).
+// Controller TIDAK memakai file ini: mereka memakai req.db dari middleware resolveWorkspace.
+// File ini dipertahankan untuk test dan skrip yang ingin membaca/me-reset data demo.
+const { getDemo, resetDemo } = require('./warungStore')
 
-const db = {}
-
-// Kembalikan data ke kondisi seed (dipakai saat start dan di test).
-// Tanggal seed dihitung relatif terhadap hari ini saat reset dipanggil.
-function reset() {
-  for (const key of Object.keys(db)) delete db[key]
-  Object.assign(db, buildSeed())
-}
-
-reset()
-
-module.exports = { db, reset }
+module.exports = { db: getDemo().db, reset: resetDemo }

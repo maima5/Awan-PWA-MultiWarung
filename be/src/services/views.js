@@ -1,6 +1,6 @@
 // Field turunan dan penggabungan nama (join) untuk response.
 // Semua angka dihitung dari data saat request, tidak ada yang di-hardcode.
-const { db } = require('../data/store')
+// Fungsi yang butuh data menerima db (workspace dari req.db) sebagai parameter pertama.
 const { REASON_LABELS } = require('../config')
 const { today } = require('../utils/date')
 
@@ -27,21 +27,21 @@ function displayStatus(debt, now = today()) {
 }
 
 // Total kasbon belum lunas. Tanpa customerId -> semua pelanggan.
-function unpaidTotal(customerId) {
+function unpaidTotal(db, customerId) {
   const rows = db.debts.filter(
     (d) => d.status === 'unpaid' && (customerId === undefined || d.customer_id === customerId)
   )
   return sum(rows, (d) => d.amount)
 }
 
-function categoryView(category) {
+function categoryView(db, category) {
   return {
     ...category,
     product_count: db.products.filter((p) => p.category_id === category.id).length
   }
 }
 
-function productView(product) {
+function productView(db, product) {
   return {
     id: product.id,
     name: product.name,
@@ -55,11 +55,11 @@ function productView(product) {
   }
 }
 
-function customerView(customer) {
-  return { ...customer, unpaid_total: unpaidTotal(customer.id) }
+function customerView(db, customer) {
+  return { ...customer, unpaid_total: unpaidTotal(db, customer.id) }
 }
 
-function stockEntryView(entry) {
+function stockEntryView(db, entry) {
   const product = byId(db.products, entry.product_id)
   return {
     ...entry,
@@ -71,7 +71,7 @@ function stockEntryView(entry) {
 }
 
 // Barang sudah dihapus -> pakai nama yang disimpan di catatan (product_name)
-function stockOutView(out) {
+function stockOutView(db, out) {
   const product = byId(db.products, out.product_id)
   return {
     ...out,
@@ -82,7 +82,7 @@ function stockOutView(out) {
 }
 
 // Nama pelanggan kasbon. Pelanggan sudah dihapus -> pakai nama yang disimpan di kasbon.
-function debtCustomerName(debt) {
+function debtCustomerName(db, debt) {
   return nameOf(db.customers, debt.customer_id) ?? debt.customer_name ?? null
 }
 
@@ -95,7 +95,7 @@ function itemsSummary(items = [], shown = 2) {
 
 // Satu kasbon = satu nota berisi beberapa barang (items).
 // Nama, satuan, dan harga item adalah salinan saat kasbon dicatat (tidak ikut berubah).
-function debtView(debt) {
+function debtView(db, debt) {
   const items = (debt.items ?? []).map((i) => ({ ...i }))
   return {
     ...debt,
@@ -103,7 +103,7 @@ function debtView(debt) {
     item_count: items.length,
     total_quantity: sum(items, (i) => i.quantity),
     items_summary: itemsSummary(items),
-    customer_name: debtCustomerName(debt),
+    customer_name: debtCustomerName(db, debt),
     display_status: displayStatus(debt)
   }
 }

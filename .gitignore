@@ -6,3 +6,8 @@ dist/
 .DS_Store
 .vite/
 *.zip
+
+# Data warung pribadi (file JSON per warung + index token). JANGAN di-commit.
+# Hanya folder data di root be/ (be/src/data berisi kode, tetap di-commit).
+/data/
+/be/data/

@@ -15,7 +15,16 @@ const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173,http:/
   .map((o) => o.trim())
   .filter(Boolean)
 
-app.use(cors({ origin: allowedOrigins }))
+// Di Azure App Service request lewat proxy: ambil IP klien dari X-Forwarded-For (untuk rate limit)
+if (process.env.WEBSITE_SITE_NAME || process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1)
+
+// Authorization (token warung pribadi) dan X-Warung-Mode (demo) dikirim frontend di setiap request
+app.use(
+  cors({
+    origin: allowedOrigins,
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Warung-Mode']
+  })
+)
 app.use(express.json())
 
 // Data API selalu terbaru: larang browser/proxy menyimpan response di cache

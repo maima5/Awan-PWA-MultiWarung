@@ -10,6 +10,8 @@ const stockEntry = require('../controllers/stockEntry.controller')
 const stockOut = require('../controllers/stockOut.controller')
 const debt = require('../controllers/debt.controller')
 const notification = require('../controllers/notification.controller')
+const profile = require('../controllers/profile.controller')
+const { resolveWorkspace } = require('../middleware/workspace')
 
 const router = Router()
 
@@ -22,9 +24,20 @@ function crud(path, controller) {
   router.delete(`${path}/:id`, controller.remove)
 }
 
+// ---- Tanpa workspace ----
 router.get('/health', (req, res) => {
   res.json({ success: true, data: { status: 'ok', time: new Date().toISOString() }, meta: null })
 })
+router.post('/profile', profile.create) // buat warung pribadi -> { profile, token }
+router.post('/profile/recover', profile.recover) // { token } -> profil (pindah browser/HP)
+
+// ---- Semua route di bawah ini butuh workspace ----
+// X-Warung-Mode: demo  atau  Authorization: Bearer <token>. Hasilnya req.db.
+router.use(resolveWorkspace)
+
+router.get('/profile', profile.detail)
+router.put('/profile', profile.update)
+router.delete('/profile', profile.remove)
 
 router.get('/dashboard', dashboard.summary)
 router.get('/notifications', notification.list) // isi lonceng di semua halaman

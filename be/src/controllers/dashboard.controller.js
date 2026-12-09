@@ -1,11 +1,11 @@
 // Dashboard: semua angka dihitung dari data saat request.
-const { db } = require('../data/store')
 const { ACTIVE_SUPPLIER_DAYS } = require('../config')
 const { ok } = require('../utils/response')
 const { addDays, today } = require('../utils/date')
 const { newestFirst, sum, isLowStock, productView, displayStatus, debtCustomerName, itemsSummary } = require('../services/views')
 
 exports.summary = (req, res) => {
+  const { db } = req
   const now = today() // satu tanggal untuk seluruh request
 
   // Pemasok aktif: punya barang masuk dalam 30 hari terakhir (termasuk hari ini)
@@ -15,7 +15,7 @@ exports.summary = (req, res) => {
   )
 
   const unpaid = db.debts.filter((d) => d.status === 'unpaid')
-  const lowStock = db.products.filter(isLowStock).map(productView)
+  const lowStock = db.products.filter(isLowStock).map((row) => productView(db, row))
 
   ok(res, {
     today: now,
@@ -30,7 +30,7 @@ exports.summary = (req, res) => {
       .map((d) => ({
         id: d.id,
         customer_id: d.customer_id,
-        customer_name: debtCustomerName(d),
+        customer_name: debtCustomerName(db, d),
         date: d.date,
         amount: d.amount,
         item_count: d.items.length,

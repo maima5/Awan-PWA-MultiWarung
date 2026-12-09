@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Package, Truck, Wallet, History, RefreshCw } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Package, Truck, Wallet, History, RefreshCw, Rocket, LayoutGrid, Download, ChevronRight } from 'lucide-react'
 import AppLayout from '../components/AppLayout.jsx'
 import { useNotifications } from '../components/Notifications.jsx'
 import { Button, Card, PageHeader, ICON_SM } from '../components/ui/index.js'
@@ -83,6 +84,8 @@ export default function Dashboard() {
 
       {loading && !data && <Card className="empty-state">Memuat data…</Card>}
 
+      {data && data.total_products === 0 && <GettingStarted data={data} />}
+
       {data && (
         <>
           <section className="stats" aria-label="Ringkasan">
@@ -124,5 +127,42 @@ export default function Dashboard() {
 
       {refresh && <RefreshModal state={refresh} onClose={closeModal} onRetry={onRefresh} />}
     </AppLayout>
+  )
+}
+
+// Warung masih kosong (belum ada barang): tunjukkan langkah awal, bukan dashboard berisi nol.
+// Barang Masuk butuh pemasok, dan barang butuh kategori -> urutan: Kategori, Pemasok, Barang Masuk.
+const STEPS = [
+  { to: '/kategori', icon: LayoutGrid, title: 'Buat kategori', desc: 'mis. Makanan, Minuman, Sembako', done: (d) => d.total_categories > 0 },
+  { to: '/pemasok', icon: Truck, title: 'Tambah pemasok', desc: 'tempat kamu belanja stok', done: (d) => d.total_suppliers > 0 },
+  { to: '/barang-masuk', icon: Download, title: 'Catat barang masuk', desc: 'sekaligus membuat barang baru beserta stoknya', done: () => false }
+]
+
+function GettingStarted({ data }) {
+  return (
+    <Card title="Belum ada barang" icon={Rocket} clip>
+      <p className="getting-started-intro">
+        Warung ini masih kosong. Mulai dari Kategori, lalu Pemasok, lalu Barang Masuk.
+      </p>
+      <ol className="getting-started">
+        {STEPS.map((step, i) => {
+          const Icon = step.icon
+          const done = step.done(data)
+          return (
+            <li key={step.to} className={done ? 'done' : undefined}>
+              <Link to={step.to}>
+                <span className="step-no">{i + 1}</span>
+                <Icon size={ICON_SM} aria-hidden="true" />
+                <span className="step-text">
+                  <strong>{step.title}{done ? ' ✓' : ''}</strong>
+                  <small>{step.desc}</small>
+                </span>
+                <ChevronRight size={ICON_SM} aria-hidden="true" />
+              </Link>
+            </li>
+          )
+        })}
+      </ol>
+    </Card>
   )
 }

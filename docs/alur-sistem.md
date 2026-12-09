@@ -9,33 +9,108 @@ Bagian terakhir, **Temuan untuk direview**, berisi hal-hal yang perlu diputuskan
 
 ```mermaid
 flowchart LR
-    U[Bu Santi<br/>Pemilik Warung] --> FE
+    U[Pemilik Warung] --> FE
     subgraph Browser
       FE[Frontend React + Vite<br/>PWA]
+      LS[(localStorage<br/>warung.mode, warung.token)]
       SW[Service Worker<br/>Workbox]
     end
-    FE -- HTTP JSON via axios<br/>VITE_API_URL --> SW
+    FE --- LS
+    FE -- HTTP JSON via axios<br/>+ X-Warung-Mode / Authorization --> SW
     SW -- NetworkFirst untuk /api/* --> BE
     subgraph Backend [Backend Node.js + Express 5]
-      R[routes/index.js] --> C[controllers/*]
+      R[routes/index.js] --> MW[middleware/workspace.js<br/>resolveWorkspace → req.db]
+      MW --> C[controllers/*]
       C --> V[utils/validate.js<br/>services/productRules.js]
-      C --> S[(data/store.js<br/>objek db in-memory)]
       C --> VW[services/views.js<br/>field turunan + join nama]
+      MW --> WS[(data/warungStore.js<br/>workspace demo + cache warung pribadi)]
     end
-    SEED[data/seed.js<br/>data hardcoded] -- reset saat start --> S
+    SEED[data/seed.js<br/>data hardcoded] -- reset saat start --> WS
+    WS <-- baca saat pertama diakses /<br/>tulis setelah request sukses --> FILES[(DATA_DIR<br/>warungs/&lt;id&gt;.json<br/>tokens.json)]
 ```
 
 | Lapisan | File | Tugas |
 |---|---|---|
 | Entry point | `be/src/server.js` | `app.listen(PORT)` untuk lokal / Azure App Service |
-| App | `be/src/app.js` | CORS, `express.json()`, header `Cache-Control: no-store` untuk `/api`, 404, error handler |
-| Routing | `be/src/routes/index.js` | Peta endpoint. Fungsi `crud()` mendaftarkan 5 endpoint standar |
-| Controller | `be/src/controllers/*.js` | Algoritma tiap fitur |
+| App | `be/src/app.js` | CORS (izinkan header `Authorization`, `X-Warung-Mode`), `express.json()`, header `Cache-Control: no-store` untuk `/api`, 404, error handler |
+| Routing | `be/src/routes/index.js` | Peta endpoint. Fungsi `crud()` mendaftarkan 5 endpoint standar. `router.use(resolveWorkspace)` sebelum semua route data |
+| Workspace | `be/src/middleware/workspace.js` | Pilih warung dari header → `req.workspace`, `req.db`; simpan ke file setelah request tulis yang sukses |
+| Controller | `be/src/controllers/*.js` | Algoritma tiap fitur. Semua memakai `const { db } = req`, tidak ada objek global |
 | Validasi | `be/src/utils/validate.js` | Helper yang **melempar error** jika input salah |
-| View | `be/src/services/views.js` | Field turunan (`is_low_stock`, `subtotal`, `display_status`, nama hasil join) |
-| Penyimpanan | `be/src/data/store.js` | Objek `db` di memori, diisi dari `seed.js` lewat `reset()` |
+| View | `be/src/services/views.js` | Field turunan (`is_low_stock`, `subtotal`, `display_status`, nama hasil join). Menerima `db` sebagai parameter pertama |
+| Penyimpanan | `be/src/data/warungStore.js` | Workspace demo (in-memory dari `seed.js`) dan warung pribadi (file JSON + cache `Map`) |
+| Akses demo | `be/src/data/store.js` | `db` demo + `reset()`, hanya untuk test |
 
-**Tidak ada database.** Data awal di-hardcode di `seed.js`, disalin ke memori saat server start, dan semua perubahan hilang saat server restart.
+**Tidak ada framework database.** Mode demo: data di-hardcode di `seed.js`, disalin ke memori saat server start, dan kembali ke awal saat restart. Warung pribadi: objek yang sama strukturnya, disimpan sebagai file `.json` biasa lewat modul `fs`.
+
+---
+
+## 1A. Workspace: Mode Demo vs Warung Pribadi
+
+Setiap request data dijalankan di satu **workspace** = `{ id, mode, profile, db }`, dengan
+`db = { categories, products, suppliers, customers, stock_entries, stock_outs, debts }` (struktur tabel sama persis untuk kedua mode).
+
+| | Demo | Warung pribadi |
+|---|---|---|
+| Header request | `X-Warung-Mode: demo` | `Authorization: Bearer <token>` |
+| Isi awal | `seed.js` (Bu Santi) | **Kosong** (tanpa kategori bawaan) |
+| Disimpan di | Memori saja, tidak pernah ditulis ke disk | `${DATA_DIR}/warungs/<warungId>.json` |
+| Saat server restart | Kembali ke seed | Tetap ada (dibaca ulang dari file) |
+| Dilihat oleh | Semua pengunjung | Hanya pemegang token |
+| Profil | Tetap "Bu Santi", tidak bisa diubah (403 `DEMO_READONLY`) | Bisa diedit/dihapus |
+
+### Endpoint profil
+
+| Method & path | Butuh workspace? | Fungsi |
+|---|---|---|
+| `POST /profile` | tidak | Body `{ owner_name, warung_name, phone?, address? }` → `201 { profile, token }`. **Token hanya dikirim di sini** |
+| `POST /profile/recover` | tidak | Body `{ token }` → `{ profile }`; token salah → 401 `INVALID_TOKEN` (`field: token`) |
+| `GET /profile` | ya | Profil warung aktif (`mode`, `owner_name`, `warung_name`, `phone`, `address`, `created_at`, `updated_at`) |
+| `PUT /profile` | ya (pribadi) | Edit profil |
+| `DELETE /profile` | ya (pribadi) | Hapus warung + filenya; token langsung tidak berlaku |
+
+Validasi profil memakai helper yang sudah ada: `requireText` (nama pemilik & warung, maks. 60 karakter), `requirePhone` (opsional), alamat opsional maks. 200 karakter.
+
+### `resolveWorkspace` (semua `/api/*` kecuali `/health`, `POST /profile`, `/profile/recover`)
+
+```mermaid
+flowchart TD
+    A[Request /api/...] --> B{X-Warung-Mode: demo?}
+    B -- ya --> D[workspace demo]
+    B -- tidak --> C{Authorization: Bearer token?}
+    C -- tidak --> E401[401 NO_PROFILE]
+    C -- ya --> H["sha256(token) ada di tokens.json?"]
+    H -- tidak --> E401
+    H -- ya --> L["warungId di cache Map?"]
+    L -- ya --> P[workspace pribadi]
+    L -- tidak --> F["baca warungs/&lt;id&gt;.json"]
+    F -- JSON rusak --> E500[500 STORAGE_CORRUPT<br/>file TIDAK ditimpa]
+    F -- ok --> P
+    D & P --> R["req.workspace, req.db → controller"]
+```
+
+### Penyimpanan ke file
+
+- **Load lazy:** file warung dibaca saat pertama diakses, lalu disimpan di `Map` di memori. `tokens.json` juga dibaca sekali.
+- **Kapan ditulis:** untuk warung pribadi dan method selain GET, `resolveWorkspace` membungkus `res.json` request itu. Tepat sebelum response dikirim:
+  - status `< 400` → seluruh workspace ditulis ke file;
+  - status `4xx` → tidak ditulis (validasi selalu terjadi sebelum data diubah);
+  - status `5xx` → cache warung dibuang.
+- **Atomic write:** `fs.writeFileSync` ke `<file>.<pid>.tmp`, lalu `fs.renameSync` ke nama asli. Jika proses mati di tengah, file lama tetap utuh.
+- **Tetap sinkron:** semua operasi file memakai versi `Sync` dan handler tidak memakai `await`, jadi jaminan "satu request selesai penuh sebelum request lain" (bagian 3) tetap berlaku, termasuk penulisan filenya.
+- **Gagal menulis / file terlalu besar:** cache warung dibuang lalu dibalas `500 STORAGE_ERROR` / `413 WARUNG_TOO_LARGE`. Request berikutnya membaca ulang file terakhir yang berhasil ditulis, jadi memori kembali sama dengan disk.
+- **Token:** `crypto.randomBytes(32).toString('base64url')`. Yang disimpan hanya `sha256(token)` di `tokens.json`. `warungId` = `w_` + 9 byte acak.
+- **`nextId` per workspace:** id dihitung dari tabel warung itu sendiri, jadi dua warung sama-sama boleh punya barang id 1 tanpa bentrok.
+
+### Perlindungan sederhana (tanpa library tambahan)
+
+| Env | Default | Jika terlampaui |
+|---|---|---|
+| `MAX_WARUNGS` | 200 | `503 WARUNG_LIMIT` saat membuat warung |
+| `MAX_WARUNG_BYTES` | 2 MB per file | `413 WARUNG_TOO_LARGE`, perubahan dibatalkan |
+| `PROFILE_CREATE_LIMIT` | 5 warung baru / IP / jam (in-memory) | `429 RATE_LIMITED` |
+
+Di Azure (`WEBSITE_SITE_NAME` terisi) Express memakai `trust proxy = 1` supaya IP klien diambil dari `X-Forwarded-For`.
 
 ---
 
@@ -75,8 +150,10 @@ erDiagram
 | Barang Masuk | `POST /stock-entries` | `GET /stock-entries` | `PUT /stock-entries/:id` | `DELETE /stock-entries/:id` |
 | Barang Keluar | `POST /stock-outs` | `GET /stock-outs` | `PUT /stock-outs/:id` | `DELETE /stock-outs/:id` |
 | Kasbon | `POST /debts` | `GET /debts` | `PATCH /debts/:id/pay` (hanya lunasi) | `DELETE /debts/:id` |
+| Profil warung | `POST /profile` | `GET /profile`, `POST /profile/recover` | `PUT /profile` | `DELETE /profile` |
 
 Endpoint baca gabungan: `GET /dashboard`, `GET /notifications`, `GET /health`.
+Semua endpoint di tabel (kecuali `POST /profile`, `/profile/recover`, `/health`) butuh header workspace dan bekerja pada data warung itu saja.
 
 ---
 
@@ -88,7 +165,9 @@ Setiap controller mengikuti pola **validasi dulu, baru ubah data**:
 flowchart TD
     A[Request masuk] --> B[express.json parse body]
     B -- JSON rusak --> E400[400 Format JSON tidak valid]
-    B --> C[Cari record dari :id<br/>findById]
+    B --> W[resolveWorkspace<br/>req.db]
+    W -- tanpa/salah token --> E401[401 NO_PROFILE]
+    W --> C[Cari record dari :id<br/>findById]
     C -- tidak ada / id bukan angka --> E404[404 ... tidak ditemukan]
     C --> D[Validasi SEMUA field<br/>requireText / requireInt / requireRef / requireDate]
     D -- gagal --> E4xx[throw HttpError 400/404]
@@ -96,10 +175,11 @@ flowchart TD
     F -- gagal --> E409[throw HttpError 409]
     F --> G[Ubah db sekaligus<br/>push / Object.assign / splice / stock ±]
     G --> H[Response sukses<br/>data + field turunan dari views.js]
-    E400 & E404 & E4xx & E409 --> X[errorHandler → JSON gagal]
+    H --> S[warung pribadi: tulis file JSON<br/>sebelum response dikirim]
+    E400 & E401 & E404 & E4xx & E409 --> X[errorHandler → JSON gagal]
 ```
 
-**Kenapa ini aman:** semua handler bersifat sinkron (tidak ada `await`) dan Node.js berjalan di satu thread. Jadi satu request selalu selesai penuh sebelum request lain diproses, dan tidak ada kondisi di mana data sudah setengah berubah lalu gagal.
+**Kenapa ini aman:** semua handler bersifat sinkron (tidak ada `await`) dan Node.js berjalan di satu thread. Jadi satu request selalu selesai penuh sebelum request lain diproses, dan tidak ada kondisi di mana data sudah setengah berubah lalu gagal. Penulisan file warung pribadi juga sinkron (`writeFileSync` + `renameSync`) dan terjadi di dalam request yang sama, jadi jaminan ini tetap berlaku.
 
 ### Format response
 
@@ -113,10 +193,14 @@ flowchart TD
 | Status | Arti | Contoh |
 |---|---|---|
 | 400 | Input tidak valid | field kosong, bukan bilangan bulat, tanggal di masa depan |
+| 401 | Warung tidak dikenali | tanpa header / token salah (`NO_PROFILE`), kode pemulihan salah (`INVALID_TOKEN`) |
+| 403 | Tidak boleh di mode ini | ubah/hapus profil demo (`DEMO_READONLY`) |
 | 404 | Data tidak ditemukan | id tidak ada, `product_id` merujuk barang yang tidak ada |
 | 409 | Bentrok dengan aturan bisnis | stok tidak cukup, nama duplikat, data masih dipakai |
-| 413 | Body terlalu besar | dari `express.json()` |
-| 500 | Error tak terduga | dicatat ke console |
+| 413 | Terlalu besar | body dari `express.json()`, atau file warung melebihi batas (`WARUNG_TOO_LARGE`) |
+| 429 | Terlalu sering | membuat warung > 5 kali/jam dari IP yang sama (`RATE_LIMITED`) |
+| 500 | Error tak terduga / penyimpanan | dicatat ke console; file rusak (`STORAGE_CORRUPT`), gagal tulis (`STORAGE_ERROR`) |
+| 503 | Kuota warung penuh | `WARUNG_LIMIT` |
 
 Kode mesin (`error.code`) yang ditangani khusus oleh frontend:
 
@@ -125,6 +209,9 @@ Kode mesin (`error.code`) yang ditangani khusus oleh frontend:
 | `NEGATIVE_STOCK` | edit/hapus Barang Masuk | stok akan minus; frontend menawarkan ulang dengan `?force=true` |
 | `ITEM_ERRORS` | buat Kasbon | kesalahan per baris barang di `error.items` |
 | `DEBT_LINKED` | edit/hapus Barang Keluar | baris milik kasbon, harus diubah lewat menu Kasbon |
+| `NO_PROFILE` | semua endpoint data | token tidak berlaku / belum pilih mode; frontend menghapus token dan membuka `/mulai` |
+| `INVALID_TOKEN` | `POST /profile/recover` | kode pemulihan salah, ditampilkan di field `token` |
+| `DEMO_READONLY` | `PUT/DELETE /profile` | profil demo tidak bisa diubah |
 
 ### Aturan validasi umum (`utils/validate.js`)
 
@@ -381,9 +468,13 @@ sequenceDiagram
     Note over P: Notifications.jsx mendengar DATA_CHANGED<br/>→ lonceng di-refresh tanpa reload
 ```
 
-- Semua request lewat satu instance axios (`services/api.js`). Interceptor **menolak** response yang tidak berbentuk `{ success, ... }`; biasanya penyebabnya `VITE_API_URL` salah.
+- Semua request lewat satu instance axios (`services/api.js`). Interceptor **request** menambahkan header workspace dari `localStorage` (`warung.mode = 'demo' | 'personal'`, `warung.token`). Interceptor **response** menolak response yang tidak berbentuk `{ success, ... }` (biasanya `VITE_API_URL` salah), dan untuk `401 NO_PROFILE` menghapus token, menghapus cache API, lalu mengarahkan ke `/mulai`. Ini hanya terjadi jika workspace masih sama dengan saat request dikirim, jadi balasan dari request lama tidak menghapus token baru.
+- **Route guard** (`App.jsx`): jika belum ada mode, semua halaman diarahkan ke `/mulai`. `/mulai` (pilih demo / buat warung / kode pemulihan) tampil tanpa sidebar.
+- **`WorkspaceProvider`** (`components/Workspace.jsx`) menyimpan mode, token, dan profil aktif. Nama di sidebar & header diambil dari profil (demo = "Bu Santi"), dan badge **DEMO** tampil di header saat mode demo. Layout diberi `key` per workspace, jadi saat ganti warung semua halaman & lonceng dimuat ulang.
+- **Halaman `/profil`:** edit profil, kode pemulihan (tersembunyi, tombol Tampilkan & Salin), Keluar (hapus token dari browser saja), Hapus permanen (ketik nama warung). Di mode demo: info demo + tombol "Buat warung saya sendiri".
+- **Warung kosong:** Dashboard menampilkan langkah awal (Kategori → Pemasok → Barang Masuk) dan setiap tabel punya pesan "Belum ada …".
 - Error ditampilkan per field memakai `error.field` dari backend.
-- **PWA**: `vite-plugin-pwa` membuat manifest dan service worker (`registerType: autoUpdate`). GET `/api/*` memakai **NetworkFirst**: coba jaringan dulu, dan jika offline atau lewat 5 detik, pakai cache (maks. 50 entri, 24 jam).
+- **PWA**: `vite-plugin-pwa` membuat manifest dan service worker (`registerType: autoUpdate`). GET `/api/*` memakai **NetworkFirst**: coba jaringan dulu, dan jika offline atau lewat 5 detik, pakai cache (maks. 50 entri, 24 jam). Cache `api-cache` hanya dibedakan per **URL**, bukan header. Karena itu frontend memanggil `caches.delete('api-cache')` setiap ganti mode, keluar, atau hapus warung, supaya data warung lain tidak tampil saat offline.
 - `OfflineBanner.jsx` muncul saat `navigator.onLine = false`.
 - Routing memakai `BrowserRouter`. Karena itu hosting butuh *fallback* ke `index.html`. Di Azure App Service ini diatur oleh startup command `pm2 serve /home/site/wwwroot --no-daemon --spa`; di Vercel oleh `fe/vercel.json`.
 
@@ -396,7 +487,8 @@ sequenceDiagram
 | Backend | Web App `warung-kita-be` (Node 24 LTS, `npm start`) | https://warung-kita-be.azurewebsites.net |
 | Frontend | Web App `warung-kita-fe` (Node 24 LTS, `pm2 serve … --spa`) | https://warung-kita-fe.azurewebsites.net |
 
-Environment variable backend: `CORS_ORIGIN`, `SCM_DO_BUILD_DURING_DEPLOYMENT=true`.
+Environment variable backend: `CORS_ORIGIN`, `SCM_DO_BUILD_DURING_DEPLOYMENT=true`, `DATA_DIR=/home/data` (opsional: `MAX_WARUNGS`, `MAX_WARUNG_BYTES`, `PROFILE_CREATE_LIMIT`).
+`/home` di App Service Linux persisten dan tidak ditimpa zip deploy, sedangkan `/home/site/wwwroot` ditimpa. Jika backend di-scale out ke lebih dari 1 instance, `/home` dipakai bersama tetapi cache memori tiap instance bisa basi. Tetap pakai 1 instance (lihat panduan bagian 8).
 Frontend membaca URL backend dari `fe/.env.production` saat build.
 Static Web Apps tidak dipakai karena tidak tersedia di region yang diizinkan langganan Azure for Students kampus.
 
@@ -423,7 +515,7 @@ Hal-hal ini bukan error yang membuat aplikasi crash. Ini perilaku yang **perlu d
 
 | # | Temuan | Dampak | Opsi |
 |---|---|---|---|
-| 1 | **Data in-memory** | Semua perubahan hilang saat server restart. Di Azure App Service F1, server tidur kalau tidak dipakai → data kembali ke seed. Di Vercel/Lambda, tiap instance punya salinan data sendiri | Sesuai aturan "tanpa database". Jelaskan di laporan; pakai tier B1 + Always On saat demo |
+| 1 | **Sudah ditangani: data warung pribadi disimpan di file JSON** | Mode demo tetap in-memory (kembali ke seed saat restart/tidur, dipakai bersama). Warung pribadi permanen di `/home/data`. Sisa risiko: cache per instance jika scale out, dan Vercel/Lambda tidak punya disk persisten | Tetap 1 instance; set `DATA_DIR=/home/data`. Jelaskan di laporan bahwa ini file JSON biasa, bukan database |
 | 2 | **Kasbon di seed tidak punya Barang Keluar** (`stock_outs: []`) | Halaman Barang Keluar kosong padahal ada 5 kasbon. Menghapus kasbon seed **tidak** mengembalikan stok, sedangkan kasbon baru mengembalikan stok | Tambahkan baris `stock_outs` dengan `reason: 'debt'` di seed untuk kasbon 1–5 |
 | 3 | **Kasbon tidak bisa diedit** (barang, jumlah, pelanggan, jatuh tempo) | Update hanya "lunasi". Salah input harus dihapus lalu dibuat ulang | Tambah `PUT /debts/:id` atau jelaskan "lunasi" sebagai operasi Update |
 | 4 | **Lunasi tidak bisa dibatalkan** | Salah klik "Lunas" tidak bisa dikoreksi | Tambah endpoint batal lunas, atau konfirmasi di UI |
@@ -433,10 +525,10 @@ Hal-hal ini bukan error yang membuat aplikasi crash. Ini perilaku yang **perlu d
 | 8 | **Barang tidak bisa dihapus selama masih punya Barang Masuk** | Untuk menghapus barang, semua catatan Barang Masuk-nya harus dihapus dulu (dan itu mengurangi stok) | Sengaja, demi menjaga riwayat; jelaskan di laporan |
 | 9 | **ID dipakai ulang** (`nextId = max + 1`) | Jika baris dengan id terbesar dihapus, data baru mendapat id yang sama | Kecil; bisa pakai counter per tabel |
 | 10 | **Tanggal kasbon & jatuh tempo boleh di masa lalu** | Kasbon baru bisa langsung "Lewat Tempo" | Sengaja (untuk mencatat kasbon lama) atau batasi |
-| 11 | **Tidak ada login** | Pengguna "Bu Santi" ditulis langsung di UI | Di luar cakupan tugas; sebutkan sebagai batasan |
+| 11 | **Identitas per browser lewat token, bukan login berpassword** | Nama pemilik diambil dari profil (demo = Bu Santi). Siapa pun yang memegang kode pemulihan bisa membuka warung; kode tidak bisa diganti. Jika data browser dihapus tanpa menyimpan kode, warung tidak bisa dibuka lagi | Sebutkan sebagai batasan. Pengembangan: login berpassword / ganti token |
 | 12 | **Offline hanya bisa membaca** | Saat offline, data GET diambil dari cache (bisa basi s/d 24 jam); simpan/ubah gagal | Sebutkan sebagai batasan PWA, atau tambah antrian sinkronisasi |
 | 13 | **Halaman di luar jangkauan** (`page > total_pages`) | Mengembalikan daftar kosong, bukan error | Biasanya tidak masalah |
 
 ---
 
-*Sumber: `be/src/**`, `fe/src/**`, `fe/vite.config.js`. Test otomatis: `cd be && npm test` (73 test).*
+*Sumber: `be/src/**`, `fe/src/**`, `fe/vite.config.js`. Test otomatis: `cd be && npm test` (88 test: 73 fitur di mode demo + 15 workspace/profil).*

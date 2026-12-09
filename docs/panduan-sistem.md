@@ -16,7 +16,14 @@ Detail algoritma dan constraint ada di [`alur-sistem.md`](alur-sistem.md).
 
 ## 1. Tentang Aplikasi
 
-**Warung Kita** adalah aplikasi web untuk pemilik warung (Bu Santi) mencatat stok barang, barang masuk dari pemasok, barang keluar, dan kasbon (utang) pelanggan. Sebelumnya semua dicatat manual di buku, sehingga stok sering tidak cocok dan kasbon mudah terlupa.
+**Warung Kita** adalah aplikasi web untuk pemilik warung mencatat stok barang, barang masuk dari pemasok, barang keluar, dan kasbon (utang) pelanggan. Sebelumnya semua dicatat manual di buku, sehingga stok sering tidak cocok dan kasbon mudah terlupa.
+
+Saat pertama dibuka, pengguna memilih salah satu dari dua **mode**:
+
+| Mode | Isi data | Penyimpanan | Siapa yang bisa melihat |
+|---|---|---|---|
+| **Demo** (Warung Bu Santi) | Data contoh dari `seed.js` | Memori server, kembali ke data awal saat server restart | Semua pengunjung (dipakai bersama) |
+| **Warung pribadi** | Mulai **kosong** (tanpa data contoh, tanpa kategori bawaan) | File JSON di server, **permanen** | Hanya browser yang membuatnya (atau yang memasukkan kode pemulihannya) |
 
 Aplikasi berbentuk **PWA (Progressive Web App)**: dibuka lewat browser, tapi bisa di-*install* ke HP atau laptop dan dipakai seperti aplikasi biasa.
 
@@ -33,15 +40,17 @@ Aplikasi berbentuk **PWA (Progressive Web App)**: dibuka lewat browser, tapi bis
 
 ### 02 Web Service (Backend)
 - **Node.js + Express 5**, menyediakan **REST API** berformat JSON
-- Mengelola 7 entitas: Kategori, Barang, Pemasok, Pelanggan, Barang Masuk, Barang Keluar, Kasbon
-- Semua entitas punya operasi **CRUD**
+- Mengelola 7 entitas: Kategori, Barang, Pemasok, Pelanggan, Barang Masuk, Barang Keluar, Kasbon, ditambah **Profil warung**
+- Semua entitas punya operasi **CRUD**, dijalankan **per warung** (workspace)
 - Di-deploy di **Azure App Service** (`warung-kita-be`), runtime Node 24 LTS
-- Dilengkapi 73 test otomatis (`npm test`)
+- Dilengkapi 88 test otomatis (`npm test`): 73 test fitur (mode demo) + 15 test workspace/profil
 
 ### 03 Data
-- Format **JSON** (objek JavaScript), **tanpa database** sesuai ketentuan mata kuliah
-- Data awal di-*hardcode* di `be/src/data/seed.js`, lalu disalin ke **memori server** saat server menyala
-- Perubahan (tambah/edit/hapus) tersimpan di memori selama server menyala, dan **kembali ke data awal saat server restart**
+- Format **JSON**, **tanpa framework database** sesuai ketentuan mata kuliah (hanya objek JavaScript dan file `.json` lewat modul `fs` Node)
+- **Mode demo:** data di-*hardcode* di `be/src/data/seed.js`, disalin ke **memori server** saat server menyala, dan **kembali ke data awal saat server restart**. Tidak pernah ditulis ke disk
+- **Warung pribadi:** satu file per warung, `${DATA_DIR}/warungs/<warungId>.json`. Dibaca saat pertama diakses, lalu disimpan di memori (cache). Ditulis ulang setelah setiap perubahan yang berhasil
+- **Index token:** `${DATA_DIR}/tokens.json` berisi `sha256(token) → warungId`. Token asli **tidak** disimpan di server
+- `DATA_DIR` default `be/data` (lokal); di Azure `/home/data`
 - Rencana pengembangan: database sungguhan (misalnya Azure Cosmos DB atau Azure Database for MySQL)
 
 ### 04 Infrastruktur Cloud (Microsoft Azure)
@@ -59,7 +68,8 @@ flowchart TB
         BE["Web App: warung-kita-be<br/>Node.js + Express 5<br/>REST API"]
       end
     end
-    BE --- MEM[("Data JSON in-memory<br/>dari seed.js")]
+    BE --- MEM[("Mode demo<br/>in-memory dari seed.js")]
+    BE --- FS[("Warung pribadi<br/>/home/data/warungs/*.json<br/>+ tokens.json")]
 ```
 
 ---
@@ -71,7 +81,7 @@ flowchart LR
     U["Pemilik Warung<br/>Browser / PWA"]
     FE["Frontend<br/>React + Vite (PWA)<br/>Azure App Service"]
     BE["Web Service<br/>Node.js + Express<br/>Azure App Service"]
-    D[("Data JSON<br/>in-memory")]
+    D[("Data JSON<br/>demo: memori<br/>pribadi: file .json")]
 
     U -- "1. HTTPS: buka aplikasi" --> FE
     FE -- "2. Kirim HTML, CSS, JS" --> U
@@ -83,8 +93,8 @@ flowchart LR
 Langkahnya:
 1. Pemilik warung membuka `warung-kita-fe.azurewebsites.net` (atau ikon aplikasi yang sudah di-install).
 2. Server frontend mengirim file HTML, CSS, dan JavaScript hasil build React. Service worker menyimpan file ini supaya aplikasi tetap bisa dibuka saat sinyal jelek.
-3. Kode JavaScript **di browser** memanggil REST API backend lewat HTTPS, misalnya `GET /api/dashboard`. Server frontend tidak ikut meneruskan request ini.
-4. Backend memvalidasi request, lalu membaca atau mengubah data JSON di memori.
+3. Kode JavaScript **di browser** memanggil REST API backend lewat HTTPS, misalnya `GET /api/dashboard`. Server frontend tidak ikut meneruskan request ini. Setiap request membawa header penanda warung: `X-Warung-Mode: demo` atau `Authorization: Bearer <token>`.
+4. Backend memilih data warung sesuai header, memvalidasi request, lalu membaca atau mengubah data. Untuk warung pribadi, perubahan yang berhasil langsung ditulis ke file JSON-nya.
 5. Backend membalas JSON `{ success, data, meta }`, dan halaman menampilkannya di dashboard/tabel.
 
 Contoh: **mencatat kasbon**
@@ -105,6 +115,14 @@ Browser  → tampilkan pesan sukses, lonceng notifikasi ikut diperbarui
 - **Android (Chrome):** menu ⋮, lalu **Tambahkan ke layar utama / Install app**.
 - **iPhone (Safari):** tombol Share, lalu **Add to Home Screen**.
 
+### Memulai (halaman `/mulai`)
+Muncul otomatis jika browser belum memilih mode.
+- **Coba Demo – Warung Bu Santi:** langsung masuk ke data contoh. Cocok untuk presentasi.
+- **Buat Warung Saya:** isi nama pemilik dan nama warung (telepon & alamat opsional). Warung dibuat kosong. Setelah itu halaman Profil menampilkan **kode pemulihan**.
+- **Punya kode pemulihan?** Tempel kode untuk membuka warung yang dibuat di browser/HP lain.
+
+Tidak ada login atau password. Browser "mengingat" warungnya lewat kode (token) yang disimpan di `localStorage`.
+
 ### Menu
 | Menu | Fungsi | Aksi |
 |---|---|---|
@@ -117,6 +135,7 @@ Browser  → tampilkan pesan sukses, lonceng notifikasi ikut diperbarui
 | **Barang Keluar** | Catat barang terjual / rusak / kedaluwarsa (stok **berkurang**) | Catat, Edit, Hapus |
 | **Kasbon** | Nota utang pelanggan, bisa berisi beberapa barang | Catat, Tandai Lunas, Hapus; filter pelanggan & status |
 | **Riwayat Pemasok** | Riwayat barang masuk & total belanja per pemasok | Lihat, pilih pemasok |
+| **Profil Warung** | Data pemilik & warung, kode pemulihan, keluar, hapus warung. Juga bisa dibuka dengan klik nama di kanan atas | Edit profil, Tampilkan/Salin kode, Keluar, Hapus permanen |
 | 🔔 **Notifikasi** | Kasbon lewat tempo, jatuh tempo hari ini/besok, stok menipis | Klik untuk membuka halaman terkait |
 
 ### Aturan penting
@@ -126,6 +145,9 @@ Browser  → tampilkan pesan sukses, lonceng notifikasi ikut diperbarui
 - Jatuh tempo kasbon default **7 hari** setelah tanggal kasbon.
 - Tanggal transaksi tidak boleh melebihi hari ini (zona waktu WIB).
 - Data yang masih dipakai tidak bisa dihapus. Contohnya kategori yang masih punya barang, atau pelanggan yang masih punya kasbon belum lunas.
+- **Simpan kode pemulihan.** Jika data browser dihapus atau pindah perangkat, warung pribadi hanya bisa dibuka lagi dengan kode itu.
+- **Keluar dari warung** hanya menghapus kode dari browser; data di server tetap ada. **Hapus warung permanen** menghapus file datanya (harus mengetik nama warung untuk konfirmasi).
+- Mode demo dipakai bersama semua pengunjung: perubahan orang lain ikut terlihat, dan semuanya kembali ke awal saat server restart.
 
 ---
 
@@ -138,16 +160,18 @@ Awan-PWA-AWS/
 │   │   ├── server.js        entry point (npm start)
 │   │   ├── app.js           konfigurasi Express, CORS, error handler
 │   │   ├── routes/          daftar endpoint /api/...
-│   │   ├── controllers/     logika tiap fitur
+│   │   ├── middleware/      workspace.js (pilih warung dari header + simpan ke file), errorHandler.js
+│   │   ├── controllers/     logika tiap fitur (+ profile.controller.js)
 │   │   ├── services/        aturan bersama & field turunan
 │   │   ├── utils/           validasi, tanggal, format response
-│   │   └── data/            seed.js (data JSON awal), store.js (data di memori)
-│   └── test/api.test.js     test otomatis
+│   │   └── data/            seed.js (data demo), warungStore.js (workspace demo & file JSON), store.js
+│   ├── data/                file warung pribadi saat lokal (di-.gitignore, JANGAN di-commit)
+│   └── test/                api.test.js (fitur, mode demo), profile.test.js (workspace)
 ├── fe/                      Frontend (React + Vite + PWA)
 │   ├── src/
-│   │   ├── pages/           halaman per menu
-│   │   ├── components/      layout, navbar, notifikasi, komponen UI
-│   │   └── services/        pemanggilan API per entitas
+│   │   ├── pages/           halaman per menu (+ Mulai.jsx, Profil.jsx)
+│   │   ├── components/      layout, navbar, notifikasi, Workspace.jsx (mode & profil aktif), komponen UI
+│   │   └── services/        pemanggilan API per entitas, workspace.js (localStorage & cache)
 │   ├── public/              favicon & ikon PWA
 │   ├── vite.config.js       konfigurasi build & PWA
 │   └── .env.production      URL backend untuk build production
@@ -173,7 +197,10 @@ npm run dev
 ```
 
 Frontend lokal otomatis memakai backend `http://localhost:3000`. Untuk mengubahnya, buat `fe/.env` berisi `VITE_API_URL=...`.
-Untuk menjalankan test backend: `cd be` lalu `npm test`.
+Untuk menjalankan test backend: `cd be` lalu `npm test` (test memakai folder data sementara, tidak menyentuh `be/data`).
+
+Warung pribadi saat lokal tersimpan di `be/data/` (bisa diubah lewat `DATA_DIR` di `be/.env`, lihat `be/.env.example`). Hapus folder itu untuk mulai dari nol.
+Untuk mencoba pemisahan data: buka aplikasi di browser biasa dan di jendela incognito, lalu buat warung di masing-masing.
 
 ---
 
@@ -188,6 +215,13 @@ az webapp deploy -g WARUNG-KITA_group -n warung-kita-be --src-path be.zip --type
 ```
 Azure menjalankan `npm install` sendiri (`SCM_DO_BUILD_DURING_DEPLOYMENT=true`), lalu `npm start`.
 
+**Sekali saja: folder data warung pribadi**
+```powershell
+az webapp config appsettings set -g WARUNG-KITA_group -n warung-kita-be --settings DATA_DIR=/home/data
+```
+Di App Service Linux, folder `/home` **persisten** (tetap ada saat restart, "tidur", dan deploy ulang). Sedangkan `/home/site/wwwroot` **ditimpa** setiap zip deploy, jadi data tidak boleh disimpan di sana. Backend membuat `/home/data/warungs/` dan `/home/data/tokens.json` sendiri saat warung pertama dibuat.
+Opsional: `MAX_WARUNGS` (default 200), `MAX_WARUNG_BYTES` (default 2 MB), `PROFILE_CREATE_LIMIT` (default 5 warung baru per IP per jam).
+
 **Frontend**
 ```powershell
 cd fe; npm run build; cd ..
@@ -201,9 +235,11 @@ Gunakan `tar.exe` bawaan Windows, bukan `Compress-Archive` (hasilnya bermasalah 
 |---|---|---|
 | `warung-kita-be` | `CORS_ORIGIN` | `https://warung-kita-fe.azurewebsites.net,http://localhost:5173,http://localhost:4173` |
 | `warung-kita-be` | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `true` |
+| `warung-kita-be` | `DATA_DIR` | `/home/data` |
 | `warung-kita-fe` | Startup command | `pm2 serve /home/site/wwwroot --no-daemon --spa` |
 | keduanya | HTTPS Only | aktif |
 
+CORS backend mengizinkan header `Authorization` dan `X-Warung-Mode` (diatur di kode, tidak perlu setting Azure).
 Jika domain frontend berubah, perbarui `CORS_ORIGIN`. Jika domain backend berubah, perbarui `fe/.env.production` lalu build dan deploy ulang frontend.
 
 ---
@@ -221,7 +257,10 @@ Scaling diatur di App Service Plan `warung-kita-plan`, dan berlaku untuk fronten
 - **B1:** maksimal 3 instance, manual.
 - **S1 ke atas:** autoscale berdasarkan CPU/memori.
 - Tier berbayar memakai kredit Azure for Students. Kembalikan ke F1 setelah selesai.
-- **Perhatian:** karena data disimpan di memori, saat backend berjalan di lebih dari 1 instance, tiap instance punya salinan data sendiri. Data bisa terlihat berbeda antar-request.
+- **Perhatian (scale out > 1 instance):**
+  - **Mode demo** ada di memori, jadi tiap instance punya salinan data demo sendiri. Data demo bisa terlihat berbeda antar-request.
+  - **Warung pribadi:** folder `/home` dipakai bersama semua instance, tetapi tiap instance menyimpan **cache memori** sendiri. Instance A bisa menampilkan data lama setelah instance B menulis file, dan tulisan berikutnya dari A bisa menimpa perubahan B.
+  - **Rekomendasi:** tetap **1 instance** untuk backend. Jika harus scale out, ubah `warungStore.js` agar membaca ulang file di setiap request (hapus cache), dan pahami bahwa dua request bersamaan di instance berbeda tetap bisa saling menimpa.
 
 ---
 
@@ -229,9 +268,11 @@ Scaling diatur di App Service Plan `warung-kita-plan`, dan berlaku untuk fronten
 
 | Batasan | Penjelasan |
 |---|---|
-| Data tidak permanen | Tersimpan di memori; kembali ke data awal saat server restart |
-| Tier Free "tidur" | Setelah ±20 menit tanpa pengunjung server berhenti. Akses berikutnya lebih lambat dan data kembali ke awal. Buka aplikasi sekali sebelum demo |
-| Tanpa login | Hanya satu pengguna (Bu Santi) |
+| Data demo tidak permanen | Mode demo ada di memori, dipakai bersama, dan kembali ke data awal saat server restart. Warung pribadi permanen (file JSON) |
+| Tier Free "tidur" | Setelah ±20 menit tanpa pengunjung server berhenti. Akses berikutnya lebih lambat dan data **demo** kembali ke awal. Warung pribadi aman di `/home/data` |
+| Token ≠ login | Tidak ada username/password. Siapa pun yang memegang kode pemulihan bisa membuka dan mengubah warung itu. Kode tidak bisa diganti atau di-reset |
+| Hapus data browser | Jika `localStorage` dihapus atau pindah perangkat, warung pribadi hanya bisa dibuka lagi dengan kode pemulihan. Tanpa kode, data tidak bisa diakses (tetap ada di server) |
+| Penyimpanan file | Satu server/instance (lihat bagian 8). Batas: 200 warung, 2 MB per warung, 5 warung baru per IP per jam |
 | Offline hanya baca | Saat offline, data terakhir masih bisa dilihat dari cache, tapi tambah/ubah data gagal |
 | Deploy manual | Belum ada CI/CD (GitHub Actions) |
 
@@ -243,8 +284,8 @@ Scaling diatur di App Service Plan `warung-kita-plan`, dan berlaku untuk fronten
 |---|---|---|
 | Frontend | HTML, CSS, JavaScript; di-deploy di Vercel | **React + Vite** (tetap HTML/CSS/JS), PWA; di-deploy di **Azure App Service** |
 | Backend | AWS (API Gateway + Lambda, atau EC2) | **Node.js + Express** di **Azure App Service** |
-| Data | JSON, data dummy; rencana DynamoDB / RDS | JSON in-memory dari `seed.js`; rencana **Azure Cosmos DB / Azure Database for MySQL** |
+| Data | JSON, data dummy; rencana DynamoDB / RDS | Demo: JSON in-memory dari `seed.js`. Warung pribadi: **file JSON per warung** di `/home/data`. Rencana **Azure Cosmos DB / Azure Database for MySQL** |
 | Infrastruktur | Vercel + AWS | **Microsoft Azure** (Azure for Students, Indonesia Central, App Service Plan F1) |
-| Alur komunikasi | Frontend Vercel → Web Services AWS → Data JSON | Browser → Frontend Azure (ambil file) → **browser memanggil** Backend Azure lewat REST/HTTPS → Data JSON in-memory |
+| Alur komunikasi | Frontend Vercel → Web Services AWS → Data JSON | Browser → Frontend Azure (ambil file) → **browser memanggil** Backend Azure lewat REST/HTTPS (+ header mode/token) → Data JSON (memori atau file) |
 
 Alasan pindah ke Azure: tidak bisa membuat akun AWS, sedangkan Azure for Students tersedia lewat email kampus tanpa kartu kredit.

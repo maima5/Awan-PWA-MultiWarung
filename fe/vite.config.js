@@ -26,7 +26,9 @@ export default defineConfig({
       workbox: {
         runtimeCaching: [
           {
-            // Data API: coba jaringan dulu, jatuh ke cache saat offline
+            // Data API: coba jaringan dulu, jatuh ke cache saat offline.
+            // Cache hanya dibedakan per URL (bukan header token/mode), jadi cache ini dihapus
+            // setiap ganti warung / keluar / hapus warung (API_CACHE di src/services/workspace.js).
             urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
             handler: 'NetworkFirst',
             options: {

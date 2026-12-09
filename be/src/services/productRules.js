@@ -1,13 +1,12 @@
 // Aturan data barang yang dipakai bersama oleh:
 //   - POST/PUT /api/products
 //   - POST /api/stock-entries dengan new_product (barang baru sekaligus stok datang)
-// Hanya memvalidasi & membentuk objek. TIDAK mengubah db.
-const { db } = require('../data/store')
+// Hanya memvalidasi & membentuk objek. TIDAK mengubah db (db = workspace dari req.db).
 const { conflict } = require('../utils/httpError')
 const { nextId, requireRef, requireText, requireInt } = require('../utils/validate')
 
 // Field barang (tanpa stock). selfId = id barang yang sedang diedit (abaikan saat cek nama ganda).
-function validateProduct(body, selfId = null) {
+function validateProduct(db, body, selfId = null) {
   const name = requireText(body.name, 'name', 'Nama barang')
   const unit = requireText(body.unit, 'unit', 'Satuan')
   const price = requireInt(body.price, 1, 'price', 'Harga jual')
@@ -23,7 +22,7 @@ function validateProduct(body, selfId = null) {
 }
 
 // Barang baru SELALU mulai dengan stok 0. Stok hanya bertambah lewat Barang Masuk.
-function buildProduct(data) {
+function buildProduct(db, data) {
   return {
     id: nextId(db.products),
     name: data.name,

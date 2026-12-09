@@ -1,13 +1,14 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   Store, LayoutDashboard, Package, LayoutGrid, Truck, Users,
-  Download, Upload, Wallet, History, Bell, Menu, CheckCircle2, AlertCircle, Clock, PackageX
+  Download, Upload, Wallet, History, Bell, Menu, CheckCircle2, AlertCircle, Clock, PackageX, UserRound
 } from 'lucide-react'
 import SidebarItem from './ui/SidebarItem.jsx'
 import ThemeToggle from './ui/ThemeToggle.jsx'
 import { ICON_MD, ICON_SM } from './ui/icons.js'
 import { useNotifications } from './Notifications.jsx'
+import { useWorkspace } from './Workspace.jsx'
 
 // Ikon & warna per jenis notifikasi (warna lewat kelas CSS -> token)
 const NOTIF_KIND = {
@@ -26,7 +27,8 @@ const MENU = [
   { to: '/barang-masuk', label: 'Barang Masuk', icon: Download },
   { to: '/barang-keluar', label: 'Barang Keluar', icon: Upload },
   { to: '/kasbon', label: 'Kasbon', icon: Wallet },
-  { to: '/riwayat-pemasok', label: 'Riwayat Pemasok', icon: History }
+  { to: '/riwayat-pemasok', label: 'Riwayat Pemasok', icon: History },
+  { to: '/profil', label: 'Profil Warung', icon: UserRound }
 ]
 
 /* Status buka/tutup menu di layar kecil */
@@ -45,8 +47,18 @@ export const stockLabel = (p) => {
   return q == null ? '' : `${q}${p.unit ? ' ' + p.unit : ''}`
 }
 
+// Nama pemilik & warung dari profil workspace aktif (demo = Bu Santi)
+function useOwner() {
+  const { profile } = useWorkspace()
+  return {
+    owner: profile?.owner_name ?? '…',
+    warung: profile?.warung_name ?? ''
+  }
+}
+
 export function Sidebar() {
   const { open, setOpen } = useContext(NavContext)
+  const { owner, warung } = useOwner()
   useEffect(() => {
     if (!open) return
     const onKey = (e) => e.key === 'Escape' && setOpen(false)
@@ -65,10 +77,10 @@ export function Sidebar() {
           <p className="menu-label">MENU</p>
           {MENU.map((m) => <SidebarItem key={m.to} {...m} />)}
         </nav>
-        <div className="sidebar-user">
-          <strong>Bu Santi</strong>
-          <span>Pemilik Warung</span>
-        </div>
+        <Link to="/profil" className="sidebar-user" title="Buka profil warung">
+          <strong>{owner}</strong>
+          <span>{warung ? `Pemilik ${warung}` : 'Pemilik Warung'}</span>
+        </Link>
       </aside>
       {open && <div className="backdrop" onClick={() => setOpen(false)} aria-hidden="true" />}
     </>
@@ -80,6 +92,8 @@ export function Sidebar() {
 export function Topbar({ title }) {
   const { open, setOpen } = useContext(NavContext)
   const { count, items } = useNotifications()
+  const { isDemo } = useWorkspace()
+  const { owner, warung } = useOwner()
   const navigate = useNavigate()
   const [show, setShow] = useState(false)
   const ref = useRef(null)
@@ -117,6 +131,11 @@ export function Topbar({ title }) {
       </div>
 
       <div className="topbar-right">
+        {isDemo && (
+          <Link to="/profil" className="demo-badge" title="Mode demo: data contoh, kembali ke awal saat server restart">
+            DEMO
+          </Link>
+        )}
         <ThemeToggle />
         <div className="bell" ref={ref}>
           <button
@@ -163,10 +182,10 @@ export function Topbar({ title }) {
           )}
         </div>
 
-        <div className="profile">
-          <strong>Bu Santi</strong>
-          <span>Pemilik</span>
-        </div>
+        <Link to="/profil" className="profile" title="Buka profil warung">
+          <strong>{owner}</strong>
+          <span>{warung || 'Pemilik'}</span>
+        </Link>
       </div>
     </header>
   )

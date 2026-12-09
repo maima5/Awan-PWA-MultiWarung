@@ -1,5 +1,4 @@
 // Fitur 3: Pemasok + Fitur 9: Riwayat barang per pemasok
-const { db } = require('../data/store')
 const { ok, created } = require('../utils/response')
 const { conflict } = require('../utils/httpError')
 const {
@@ -24,16 +23,19 @@ function validate(body) {
 }
 
 exports.list = (req, res) => {
+  const { db } = req
   const { page, perPage } = parsePagination(req.query)
   const { items, meta } = paginate(db.suppliers, page, perPage)
   ok(res, items, meta)
 }
 
 exports.detail = (req, res) => {
+  const { db } = req
   ok(res, findById(db.suppliers, req.params.id, 'Pemasok'))
 }
 
 exports.create = (req, res) => {
+  const { db } = req
   const data = validate(getBody(req))
   const supplier = { id: nextId(db.suppliers), ...data }
   db.suppliers.push(supplier)
@@ -41,6 +43,7 @@ exports.create = (req, res) => {
 }
 
 exports.update = (req, res) => {
+  const { db } = req
   const supplier = findById(db.suppliers, req.params.id, 'Pemasok')
   const data = validate(getBody(req))
   Object.assign(supplier, data)
@@ -48,6 +51,7 @@ exports.update = (req, res) => {
 }
 
 exports.remove = (req, res) => {
+  const { db } = req
   const supplier = findById(db.suppliers, req.params.id, 'Pemasok')
   const used = db.stock_entries.filter((e) => e.supplier_id === supplier.id).length
   if (used > 0) {
@@ -58,11 +62,11 @@ exports.remove = (req, res) => {
 }
 
 // F9. Riwayat barang masuk, difilter per pemasok (opsional).
-function history(supplier, query) {
+function history(db, supplier, query) {
   const { page, perPage } = parsePagination(query)
   const rows = newestFirst(
     db.stock_entries.filter((e) => !supplier || e.supplier_id === supplier.id)
-  ).map(stockEntryView)
+  ).map((row) => stockEntryView(db, row))
 
   const { items, meta } = paginate(rows, page, perPage)
   return {
@@ -80,16 +84,18 @@ function history(supplier, query) {
 
 // GET /api/suppliers/:id/history
 exports.historyById = (req, res) => {
+  const { db } = req
   const supplier = findById(db.suppliers, req.params.id, 'Pemasok')
-  const { items, meta } = history(supplier, req.query)
+  const { items, meta } = history(db, supplier, req.query)
   ok(res, items, meta)
 }
 
 // GET /api/supplier-history?supplier_id=  (kosong = semua pemasok)
 exports.historyAll = (req, res) => {
+  const { db } = req
   const supplier = isBlank(req.query.supplier_id)
     ? null
     : requireRef(db.suppliers, req.query.supplier_id, 'supplier_id', 'Pemasok')
-  const { items, meta } = history(supplier, req.query)
+  const { items, meta } = history(db, supplier, req.query)
   ok(res, items, meta)
 }

@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { readWorkspace, clearWorkspace, clearApiCache, WORKSPACE_CHANGED } from './workspace.js'
 
 // Satu-satunya pintu ke backend. Jangan fetch dengan URL hardcode.
 // URL backend diambil dari fe/.env (VITE_API_URL), default ke backend lokal.
@@ -13,6 +14,32 @@ const api = axios.create({
 // Didengar oleh NotificationsProvider supaya lonceng ikut diperbarui tanpa reload halaman.
 export const DATA_CHANGED = 'warung:data-changed'
 
+// Header workspace di setiap request:
+//   mode demo      -> X-Warung-Mode: demo
+//   warung pribadi -> Authorization: Bearer <token>
+const workspaceKey = ({ mode, token }) => `${mode}:${token ?? ''}`
+
+api.interceptors.request.use((config) => {
+  const ws = readWorkspace()
+  if (ws.mode === 'demo') config.headers['X-Warung-Mode'] = 'demo'
+  if (ws.mode === 'personal') config.headers.Authorization = `Bearer ${ws.token}`
+  config.workspaceKey = workspaceKey(ws) // untuk dicocokkan saat response 401
+  return config
+})
+
+// 401 NO_PROFILE = token tidak berlaku lagi (warung dihapus) atau belum memilih mode.
+// Lupakan workspace di browser ini, hapus cache API, lalu WorkspaceProvider mengarahkan ke /mulai.
+// Hanya jika workspace-nya masih sama dengan saat request dikirim (bukan balasan request lama).
+function onNoProfile(err) {
+  const noProfile = err?.response?.status === 401 && err.response.data?.error?.code === 'NO_PROFILE'
+  if (noProfile && err.config?.workspaceKey === workspaceKey(readWorkspace())) {
+    clearWorkspace()
+    clearApiCache()
+    window.dispatchEvent(new Event(WORKSPACE_CHANGED))
+  }
+  return Promise.reject(err)
+}
+
 api.interceptors.response.use((res) => {
   if (res.data && typeof res.data === 'object' && 'success' in res.data) {
     const method = (res.config?.method || 'get').toLowerCase()
@@ -23,7 +50,7 @@ api.interceptors.response.use((res) => {
   err.code = 'BAD_SHAPE'
   err.config = res.config
   return Promise.reject(err)
-})
+}, onNoProfile)
 
 // { success, data, meta } -> { data, meta }
 export const unwrap = (res) => ({ data: res.data.data, meta: res.data.meta })

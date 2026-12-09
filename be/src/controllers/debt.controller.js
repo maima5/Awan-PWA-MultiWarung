@@ -1,5 +1,4 @@
 // Fitur 7: Catat kasbon (satu nota, banyak barang), Fitur 8: Lunasi kasbon
-const { db } = require('../data/store')
 const { DEBT_DUE_DAYS, MAX_DEBT_ITEMS } = require('../config')
 const { ok, created } = require('../utils/response')
 const { HttpError, badRequest, conflict } = require('../utils/httpError')
@@ -18,8 +17,9 @@ const {
 const { newestFirst, isLowStock, unpaidTotal, debtView } = require('../services/views')
 
 exports.list = (req, res) => {
+  const { db } = req
   const { page, perPage } = parsePagination(req.query)
-  const rows = newestFirst(db.debts).map(debtView)
+  const rows = newestFirst(db.debts).map((row) => debtView(db, row))
   const { items, meta } = paginate(rows, page, perPage)
   ok(res, items, meta)
 }
@@ -31,7 +31,7 @@ exports.list = (req, res) => {
 //       error.items = [{ index, product_id, message }]
 //     409 jika semuanya soal stok kurang, selain itu 400.
 // Hasil: [{ product, quantity }] urut sesuai baris pertama tiap barang.
-function collectItems(raw) {
+function collectItems(db, raw) {
   if (!Array.isArray(raw) || raw.length === 0) {
     throw badRequest('Pilih minimal 1 barang yang diambil pelanggan', 'items')
   }
@@ -101,6 +101,7 @@ function collectItems(raw) {
 // body: { customer_id, items: [{ product_id, quantity }], date?, due_date? }
 // Harga & total dari client DIABAIKAN: dihitung dari harga jual saat ini.
 exports.create = (req, res) => {
+  const { db } = req
   const body = getBody(req)
 
   // 1-5. Validasi SEMUA input dulu (belum ada data yang diubah)
@@ -110,7 +111,7 @@ exports.create = (req, res) => {
   if (due_date < date) {
     throw badRequest('Jatuh tempo tidak boleh sebelum tanggal kasbon. Pilih tanggal yang sama atau sesudahnya', 'due_date')
   }
-  const lines = collectItems(body.items)
+  const lines = collectItems(db, body.items)
 
   // 6. Hitung di server. Nama, satuan, & harga DISALIN supaya riwayat tidak berubah
   //    jika barang diubah / dihapus nanti.
@@ -153,7 +154,7 @@ exports.create = (req, res) => {
 
   // 8. Response: nota lengkap + stok terbaru tiap barang
   created(res, {
-    ...debtView(debt),
+    ...debtView(db, debt),
     stock_out_ids: stockOutIds,
     products: lines.map(({ product }) => ({
       id: product.id,
@@ -167,14 +168,15 @@ exports.create = (req, res) => {
 
 // PATCH /api/debts/:id/pay
 exports.pay = (req, res) => {
+  const { db } = req
   const debt = findById(db.debts, req.params.id, 'Kasbon')
   if (debt.status === 'paid') throw conflict('Kasbon sudah lunas')
 
   debt.status = 'paid' // stok TIDAK berubah
 
   ok(res, {
-    ...debtView(debt),
-    customer_unpaid_total: unpaidTotal(debt.customer_id)
+    ...debtView(db, debt),
+    customer_unpaid_total: unpaidTotal(db, debt.customer_id)
   })
 }
 
@@ -182,8 +184,9 @@ exports.pay = (req, res) => {
 // Membatalkan nota kasbon: catatan Barang Keluar miliknya ikut dihapus dan
 // stok tiap barang dikembalikan (barang yang sudah dihapus dilewati).
 exports.remove = (req, res) => {
+  const { db } = req
   const debt = findById(db.debts, req.params.id, 'Kasbon')
-  const view = debtView(debt)
+  const view = debtView(db, debt)
 
   const outs = db.stock_outs.filter((o) => o.debt_id === debt.id)
   const products = []
@@ -199,7 +202,7 @@ exports.remove = (req, res) => {
 
   ok(res, {
     ...view,
-    customer_unpaid_total: unpaidTotal(debt.customer_id),
+    customer_unpaid_total: unpaidTotal(db, debt.customer_id),
     products: products.map((p) => ({
       id: p.id,
       name: p.name,
