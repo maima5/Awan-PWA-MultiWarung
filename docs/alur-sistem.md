@@ -26,7 +26,7 @@ flowchart LR
       MW --> WS[(data/warungStore.js<br/>workspace demo + cache warung pribadi)]
     end
     SEED[data/seed.js<br/>data hardcoded] -- reset saat start --> WS
-    WS <-- baca saat pertama diakses /<br/>tulis setelah request sukses --> FILES[(DATA_DIR<br/>warungs/&lt;id&gt;.json<br/>tokens.json)]
+    WS <-- "baca saat pertama diakses /<br/>tulis setelah request sukses" --> FILES[("DATA_DIR<br/>Azure: /home/data<br/>warungs/&lt;id&gt;.json<br/>tokens.json")]
 ```
 
 | Lapisan | File | Tugas |
@@ -58,6 +58,37 @@ Setiap request data dijalankan di satu **workspace** = `{ id, mode, profile, db 
 | Saat server restart | Kembali ke seed | Tetap ada (dibaca ulang dari file) |
 | Dilihat oleh | Semua pengunjung | Hanya pemegang token |
 | Profil | Tetap "Bu Santi", tidak bisa diubah (403 `DEMO_READONLY`) | Bisa diedit/dihapus |
+
+### Siklus hidup warung pribadi
+
+```mermaid
+sequenceDiagram
+    participant B1 as Browser A (localStorage)
+    participant API as Backend /api
+    participant ST as warungStore (cache Map)
+    participant D as DATA_DIR (file JSON)
+    participant B2 as Browser/HP lain
+
+    Note over B1: Belum ada warung.mode → route guard ke /mulai
+    B1->>API: POST /profile { owner_name, warung_name, ... }
+    API->>ST: createWarung() → warungId + token acak
+    ST->>D: tulis warungs/{id}.json (db kosong) + tokens.json { sha256(token): id }
+    API-->>B1: 201 { profile, token }  (token HANYA dikirim sekali ini)
+    Note over B1: simpan warung.mode='personal', warung.token
+
+    B1->>API: POST /categories + Authorization: Bearer {token}
+    API->>ST: resolveWorkspace: sha256(token) → id → workspace
+    ST-->>API: req.db (warung A saja)
+    API->>D: sukses (status di bawah 400) → tulis ulang warungs/{id}.json
+    API-->>B1: 201 { data }
+
+    B2->>API: POST /profile/recover { token }
+    API-->>B2: 200 { profile } → B2 menyimpan token yang sama
+
+    B1->>API: DELETE /profile (setelah ketik nama warung)
+    API->>D: hapus entri tokens.json, lalu hapus warungs/{id}.json
+    API-->>B1: 200 → token tidak berlaku di semua browser (401 NO_PROFILE)
+```
 
 ### Endpoint profil
 
@@ -116,8 +147,20 @@ Di Azure (`WEBSITE_SITE_NAME` terisi) Express memakai `trust proxy = 1` supaya I
 
 ## 2. Entitas & Relasi
 
+Sejak ada fitur multi-warung, semua data dikelompokkan per **warung** (workspace). Ada dua entitas baru:
+**`WARUNG`** (profil + wadah semua tabel) dan **`TOKEN_INDEX`** (kunci akses warung pribadi).
+Tujuh entitas lama tidak berubah strukturnya, hanya sekarang selalu berada **di dalam satu warung**.
+
 ```mermaid
 erDiagram
+    WARUNG ||--o| TOKEN_INDEX : "1 token (demo: tidak ada)"
+    WARUNG ||--o{ CATEGORY : "memiliki"
+    WARUNG ||--o{ PRODUCT : "memiliki"
+    WARUNG ||--o{ SUPPLIER : "memiliki"
+    WARUNG ||--o{ CUSTOMER : "memiliki"
+    WARUNG ||--o{ STOCK_ENTRY : "memiliki"
+    WARUNG ||--o{ STOCK_OUT : "memiliki"
+    WARUNG ||--o{ DEBT : "memiliki"
     CATEGORY ||--o{ PRODUCT : "category_id"
     PRODUCT ||--o{ STOCK_ENTRY : "product_id"
     SUPPLIER ||--o{ STOCK_ENTRY : "supplier_id"
@@ -126,10 +169,27 @@ erDiagram
     DEBT ||--|{ DEBT_ITEM : "items[] (embedded)"
     PRODUCT ||--o{ DEBT_ITEM : "product_id (null jika barang dihapus)"
     DEBT ||--o{ STOCK_OUT : "debt_id (reason = debt)"
+
+    WARUNG {
+        string id PK "w_... (= nama file), demo = 'demo'"
+        string mode "demo | personal"
+        string owner_name
+        string warung_name
+        string phone "opsional"
+        string address "opsional"
+        string created_at
+        string updated_at
+    }
+    TOKEN_INDEX {
+        string token_hash PK "sha256(token)"
+        string warung_id FK
+    }
 ```
 
 | Entitas | Field | Catatan |
 |---|---|---|
+| **`warung`** (profil) | id, mode, owner_name, warung_name, phone, address, created_at, updated_at | **Baru.** Satu file per warung pribadi. Demo = satu objek tetap di memori (Bu Santi) |
+| **`tokens`** (index) | token_hash → warung_id | **Baru.** Isi `tokens.json`. Token asli hanya ada di browser pemilik (= kode pemulihan) |
 | `categories` | id, name | |
 | `products` | id, name, category_id, unit, price, stock, min_stock | `stock` hanya berubah lewat transaksi |
 | `suppliers` | id, name, phone, address | |
@@ -138,6 +198,35 @@ erDiagram
 | `stock_outs` (Barang Keluar) | id, product_id, quantity, reason, date, debt_id, product_name? | `reason ∈ {sold, damaged, expired, debt}` |
 | `debts` (Kasbon) | id, customer_id, date, due_date, status, amount, items[], customer_name? | `status ∈ {unpaid, paid}` |
 | `debts.items[]` | product_id, product_name, unit, price, quantity, subtotal | **Salinan** saat kasbon dicatat |
+
+**Aturan relasi antar-warung:**
+- Relasi `WARUNG → tabel` adalah **kepemilikan fisik**: tabel-tabel itu berada di dalam file warungnya, bukan memakai kolom `warung_id`.
+- Semua `id` (kategori, barang, dst.) hanya unik **di dalam satu warung**. Warung A dan B sama-sama boleh punya barang `id: 1`.
+- Relasi (`category_id`, `product_id`, `supplier_id`, `customer_id`, `debt_id`) **tidak pernah lintas warung**, karena controller hanya melihat `req.db` milik warung yang sedang dipakai.
+- Hapus warung = hapus entri di `tokens.json` dan file warungnya, jadi semua data di dalamnya ikut hilang.
+
+### Struktur penyimpanan fisik
+
+```
+DATA_DIR/                         lokal: be/data   |   Azure: /home/data
+├── tokens.json                   { "<sha256(token)>": "w_Ab12Cd34Ef56" , ... }
+└── warungs/
+    ├── w_Ab12Cd34Ef56.json       satu file = satu warung
+    └── w_Gh78Ij90Kl12.json
+```
+
+```jsonc
+// warungs/w_Ab12Cd34Ef56.json
+{
+  "version": 1,
+  "profile": { "owner_name": "Pak Budi", "warung_name": "Warung Budi", "phone": null, "address": null,
+               "created_at": "2026-12-10T02:14:54.217Z", "updated_at": "2026-12-10T02:14:54.217Z" },
+  "db": { "categories": [], "products": [], "suppliers": [], "customers": [],
+          "stock_entries": [], "stock_outs": [], "debts": [] }
+}
+```
+
+Mode demo **tidak** punya file: workspace `demo` dibuat dari `seed.js` di memori saat server menyala.
 
 ### Matriks CRUD (endpoint di bawah `/api`)
 
@@ -448,22 +537,38 @@ Stok di `seed.js` adalah angka final; Barang Masuk di seed **tidak** dijumlahkan
 ## 6. Alur Frontend
 
 ```mermaid
+flowchart TD
+    O[Buka aplikasi] --> G{localStorage<br/>warung.mode?}
+    G -- kosong --> M["/mulai<br/>form Buat Warung / kode pemulihan"]
+    M -- "POST /profile atau /profile/recover" --> T["simpan warung.mode = personal<br/>+ warung.token<br/>hapus api-cache"]
+    T --> APP
+    G -- "personal / demo" --> APP["Layout + halaman<br/>key = workspace aktif"]
+    APP -- "401 NO_PROFILE" --> X["hapus token + api-cache"] --> M
+```
+
+```mermaid
 sequenceDiagram
     participant U as Pengguna
     participant P as Halaman (React)
     participant A as services/api.js (axios)
     participant SW as Service Worker
     participant B as Backend
+    participant F as File warung (JSON)
 
     U->>P: buka /barang-keluar
     P->>A: getStockOuts({page})
+    A->>A: interceptor: + Authorization: Bearer {token}<br/>(demo: X-Warung-Mode: demo)
     A->>SW: GET {VITE_API_URL}/api/stock-outs
     SW->>B: NetworkFirst (timeout 5 dtk)
+    B->>B: resolveWorkspace → req.db warung ini
     B-->>SW: { success, data, meta }
     SW-->>A: response (disimpan di api-cache 24 jam)
     A-->>P: unwrap → { data, meta }
     U->>P: simpan form
-    P->>A: POST/PUT/DELETE
+    P->>A: POST/PUT/DELETE (+ header yang sama)
+    A->>B: request tulis
+    B->>F: sukses → tulis file (tmp + rename)
+    B-->>A: 2xx
     A-->>P: sukses → dispatch event DATA_CHANGED
     Note over P: Notifications.jsx mendengar DATA_CHANGED<br/>→ lonceng di-refresh tanpa reload
 ```

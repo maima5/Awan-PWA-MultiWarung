@@ -19,12 +19,24 @@ Detail algoritma dan constraint ada di [`alur-sistem.md`](alur-sistem.md).
 
 **Warung Kita** adalah aplikasi web untuk pemilik warung mencatat stok barang, barang masuk dari pemasok, barang keluar, dan kasbon (utang) pelanggan. Sebelumnya semua dicatat manual di buku, sehingga stok sering tidak cocok dan kasbon mudah terlupa.
 
-Saat pertama dibuka, pengguna memilih salah satu dari dua **mode**:
+Setiap browser bekerja di satu **warung** (workspace). Sistem mengenal dua mode:
 
 | Mode | Isi data | Penyimpanan | Siapa yang bisa melihat |
 |---|---|---|---|
 | **Demo** (Warung Bu Santi) | Data contoh dari `seed.js` | Memori server, kembali ke data awal saat server restart | Semua pengunjung (dipakai bersama) |
 | **Warung pribadi** | Mulai **kosong** (tanpa data contoh, tanpa kategori bawaan) | File JSON di server, **permanen** | Hanya browser yang membuatnya (atau yang memasukkan kode pemulihannya) |
+
+Di deployment ini (`warung-kita-profil-fe`), halaman awal **langsung** menawarkan pembuatan warung pribadi. Data contoh Bu Santi bisa dilihat di deployment demo lama (`warung-kita-fe`). Mode demo tetap didukung backend dan dipakai test otomatis.
+
+**Yang berubah dibanding versi demo lama:**
+
+| Bagian | Versi demo lama (`Awan-PWA-AWS`) | Versi profil (repo ini) |
+|---|---|---|
+| Pengguna | Satu: Bu Santi (ditulis langsung di UI) | Banyak warung; nama pemilik dari **profil** |
+| Identitas | Tidak ada | **Token per browser** (= kode pemulihan), dikirim di header `Authorization` |
+| Entitas | 7 entitas | 7 entitas + **Warung (profil)** + **Index token** |
+| Data | Satu objek di memori, hilang saat restart | Per warung: **file JSON permanen** di `/home/data` |
+| Halaman | 9 menu | + `/mulai` (buat warung / pulihkan) dan **Profil Warung** |
 
 Aplikasi berbentuk **PWA (Progressive Web App)**: dibuka lewat browser, tapi bisa di-*install* ke HP atau laptop dan dipakai seperti aplikasi biasa.
 
@@ -63,15 +75,32 @@ Aplikasi berbentuk **PWA (Progressive Web App)**: dibuka lewat browser, tapi bis
 
 ```mermaid
 flowchart TB
+    subgraph Client ["Perangkat pengguna"]
+      BR["Browser / PWA terinstall<br/>React app + Service Worker"]
+      LS[("localStorage<br/>warung.mode, warung.token")]
+      BR --- LS
+    end
+
     subgraph Azure ["Microsoft Azure — Resource Group WARUNG-KITA_group (Indonesia Central)"]
       subgraph Plan ["App Service Plan: warung-kita-plan (Linux, F1 Free)"]
         FE["Web App: warung-kita-profil-fe<br/>File hasil build React (PWA)<br/>pm2 serve --spa"]
-        BE["Web App: warung-kita-profil-be<br/>Node.js + Express 5<br/>REST API"]
+        BE["Web App: warung-kita-profil-be<br/>Node.js + Express 5<br/>REST API + resolveWorkspace"]
+        OLDFE["Web App: warung-kita-fe<br/>(versi demo lama)"]
+        OLDBE["Web App: warung-kita-be<br/>(versi demo lama)"]
       end
+      HOME[("/home/data (penyimpanan persisten App Service)<br/>tokens.json<br/>warungs/&lt;id&gt;.json")]
     end
-    BE --- MEM[("Mode demo<br/>in-memory dari seed.js")]
-    BE --- FS[("Warung pribadi<br/>/home/data/warungs/*.json<br/>+ tokens.json")]
+
+    BR -- "HTTPS: ambil HTML/CSS/JS" --> FE
+    BR -- "HTTPS REST JSON<br/>Authorization: Bearer token" --> BE
+    BE --- MEM[("Memori server<br/>workspace demo (seed.js)<br/>+ cache warung pribadi")]
+    BE -- "baca / tulis (fs, atomic)" --> HOME
+    OLDFE -.-> OLDBE
 ```
+
+- **Frontend** hanya menyajikan file statis. Semua data diambil **langsung dari browser** ke backend.
+- **Backend** memilih warung dari header, lalu membaca/menulis file JSON warung itu di `/home/data`. Folder `/home` tetap ada saat restart, saat server "tidur", dan saat deploy ulang.
+- Versi demo lama berjalan terpisah di plan yang sama dan tidak berbagi data dengan versi ini.
 
 ---
 
@@ -79,24 +108,44 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    U["Pemilik Warung<br/>Browser / PWA"]
-    FE["Frontend<br/>React + Vite (PWA)<br/>Azure App Service"]
-    BE["Web Service<br/>Node.js + Express<br/>Azure App Service"]
-    D[("Data JSON<br/>demo: memori<br/>pribadi: file .json")]
+    U["Pemilik Warung<br/>Browser / PWA<br/>(localStorage: token)"]
+    FE["Frontend<br/>React + Vite (PWA)<br/>warung-kita-profil-fe"]
+    BE["Web Service<br/>Node.js + Express<br/>warung-kita-profil-be"]
+    WS{{"resolveWorkspace<br/>token → warung"}}
+    D[("File JSON warung<br/>/home/data/warungs/&lt;id&gt;.json")]
 
     U -- "1. HTTPS: buka aplikasi" --> FE
     FE -- "2. Kirim HTML, CSS, JS" --> U
-    U -- "3. REST API (HTTPS, JSON)" --> BE
-    BE -- "4. Baca / Tulis" --> D
-    BE -- "5. Response JSON" --> U
+    U -- "3. REST API (HTTPS, JSON)<br/>+ Authorization: Bearer token" --> BE
+    BE -- "4. Cari warung dari token" --> WS
+    WS -- "5. Baca / Tulis data warung itu saja" --> D
+    BE -- "6. Response JSON" --> U
 ```
 
 Langkahnya:
 1. Pemilik warung membuka `warung-kita-profil-fe.azurewebsites.net` (atau ikon aplikasi yang sudah di-install).
 2. Server frontend mengirim file HTML, CSS, dan JavaScript hasil build React. Service worker menyimpan file ini supaya aplikasi tetap bisa dibuka saat sinyal jelek.
-3. Kode JavaScript **di browser** memanggil REST API backend lewat HTTPS, misalnya `GET /api/dashboard`. Server frontend tidak ikut meneruskan request ini. Setiap request membawa header penanda warung: `X-Warung-Mode: demo` atau `Authorization: Bearer <token>`.
-4. Backend memilih data warung sesuai header, memvalidasi request, lalu membaca atau mengubah data. Untuk warung pribadi, perubahan yang berhasil langsung ditulis ke file JSON-nya.
-5. Backend membalas JSON `{ success, data, meta }`, dan halaman menampilkannya di dashboard/tabel.
+3. Kode JavaScript **di browser** membaca token dari `localStorage`. Jika belum ada, pengguna diarahkan ke `/mulai` untuk membuat warung atau memasukkan kode pemulihan. Setelah itu, setiap panggilan REST API (misalnya `GET /api/dashboard`) membawa header `Authorization: Bearer <token>`. Server frontend tidak ikut meneruskan request ini.
+4. Backend mencocokkan `sha256(token)` dengan `tokens.json` untuk menemukan warung. Token salah atau tidak ada dibalas `401 NO_PROFILE`.
+5. Backend memvalidasi request, lalu membaca atau mengubah data **warung itu saja**. Perubahan yang berhasil langsung ditulis ke file JSON warung tersebut.
+6. Backend membalas JSON `{ success, data, meta }`, dan halaman menampilkannya di dashboard/tabel.
+
+Contoh: **membuat warung pertama kali**
+```
+Browser  → (belum ada token) buka /mulai, isi form
+Browser  → POST /api/profile { owner_name: "Pak Budi", warung_name: "Warung Budi" }
+Backend  → buat warungId + token acak, tulis warungs/<id>.json (kosong) dan tokens.json (hash token)
+Backend  → 201 { success: true, data: { profile, token } }      ← token hanya dikirim sekali ini
+Browser  → simpan token di localStorage, buka halaman Profil (tampilkan kode pemulihan)
+```
+
+Contoh: **membuka warung yang sama di HP lain**
+```
+HP       → /mulai → "Punya kode pemulihan?" → tempel kode
+HP       → POST /api/profile/recover { token }
+Backend  → token cocok → 200 { profile }      (token salah → 401 INVALID_TOKEN)
+HP       → simpan token, request berikutnya memakai warung yang sama
+```
 
 Contoh: **mencatat kasbon**
 ```
