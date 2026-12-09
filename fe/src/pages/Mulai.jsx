@@ -1,23 +1,19 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Store, Sparkles, PlusCircle, KeyRound, ArrowLeft, ArrowRight, LogIn } from 'lucide-react'
+import { Store, PlusCircle, KeyRound, ArrowLeft, LogIn } from 'lucide-react'
 import { Button, Card, Field, Input, Note, ThemeToggle, ICON_MD } from '../components/ui/index.js'
 import { useWorkspace } from '../components/Workspace.jsx'
 import ProfileForm from './profil/ProfileForm.jsx'
 import { createProfile, recoverProfile, getApiError } from '../services/profileService.js'
 
-// Halaman awal: pilih mode demo, buat warung pribadi, atau buka warung dengan kode pemulihan.
-// view: 'choose' | 'create' | 'recover' (bisa dikirim dari halaman lain lewat state navigasi)
+// Halaman awal: langsung form Buat Warung, atau buka warung dengan kode pemulihan.
+// Versi demo (Warung Bu Santi) sudah ada di deployment Azure terpisah, jadi tidak ditawarkan di sini.
+// view: 'create' | 'recover' (bisa dikirim dari halaman lain lewat state navigasi)
 export default function Mulai() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { mode, profile, notice, enterDemo, enterPersonal } = useWorkspace()
-  const [view, setView] = useState(location.state?.view ?? 'choose')
-
-  const startDemo = async () => {
-    await enterDemo()
-    navigate('/dashboard', { replace: true })
-  }
+  const { mode, profile, notice, enterPersonal } = useWorkspace()
+  const [view, setView] = useState(location.state?.view === 'recover' ? 'recover' : 'create')
 
   const create = async (body) => {
     const { data } = await createProfile(body)
@@ -38,7 +34,7 @@ export default function Mulai() {
       <main className="start-main">
         <div className="start-intro">
           <h1>Selamat datang di Warung Kita</h1>
-          <p>Catat stok, barang masuk & keluar, dan kasbon pelanggan. Pilih cara memulai.</p>
+          <p>Catat stok, barang masuk & keluar, dan kasbon pelanggan. Buat warungmu untuk memulai.</p>
         </div>
 
         {notice && <Note tone="warn">{notice}</Note>}
@@ -50,22 +46,23 @@ export default function Mulai() {
           </Note>
         )}
 
-        {view === 'choose' && (
+        {view === 'create' && (
           <>
-            <div className="start-cards">
-              <Card as="article" className="start-card">
-                <span className="start-card-icon"><Sparkles size={ICON_MD} aria-hidden="true" /></span>
-                <h2>Coba Demo – Warung Bu Santi</h2>
-                <p>Data contoh, bisa direset. Dipakai bersama semua pengunjung dan kembali ke data awal setiap server restart.</p>
-                <Button icon={ArrowRight} onClick={startDemo} block>Coba Demo</Button>
-              </Card>
-              <Card as="article" className="start-card start-card--primary">
-                <span className="start-card-icon"><PlusCircle size={ICON_MD} aria-hidden="true" /></span>
-                <h2>Buat Warung Saya</h2>
-                <p>Mulai kosong, data tersimpan permanen dan hanya bisa dibuka dari browser ini. Tanpa daftar, tanpa password.</p>
-                <Button variant="primary" icon={ArrowRight} onClick={() => setView('create')} block>Buat Warung</Button>
-              </Card>
-            </div>
+            <Card title="Buat Warung Saya" icon={PlusCircle} className="start-form">
+              <div className="card-body">
+                <p className="muted small start-form-intro">
+                  Warung baru mulai kosong (tanpa data contoh). Setelah dibuat, kamu akan mendapat <strong>kode pemulihan</strong>.
+                  Simpan kode itu untuk membuka warung di HP/browser lain.
+                </p>
+                <ProfileForm
+                  idPrefix="new"
+                  submitLabel="Buat Warung"
+                  savingLabel="Membuat…"
+                  submitIcon={PlusCircle}
+                  onSubmit={create}
+                />
+              </div>
+            </Card>
             <p className="start-alt">
               <KeyRound size={ICON_MD} aria-hidden="true" />
               <Button variant="link" onClick={() => setView('recover')}>Punya kode pemulihan?</Button>
@@ -73,28 +70,9 @@ export default function Mulai() {
           </>
         )}
 
-        {view === 'create' && (
-          <Card title="Buat Warung Saya" icon={PlusCircle} className="start-form">
-            <div className="card-body">
-              <p className="muted small start-form-intro">
-                Warung baru mulai kosong (tanpa data contoh). Setelah dibuat, kamu akan mendapat <strong>kode pemulihan</strong>.
-                Simpan kode itu untuk membuka warung di HP/browser lain.
-              </p>
-              <ProfileForm
-                idPrefix="new"
-                submitLabel="Buat Warung"
-                savingLabel="Membuat…"
-                submitIcon={PlusCircle}
-                onSubmit={create}
-                actions={<Button icon={ArrowLeft} onClick={() => setView('choose')}>Kembali</Button>}
-              />
-            </div>
-          </Card>
-        )}
-
         {view === 'recover' && (
           <RecoverForm
-            onBack={() => setView('choose')}
+            onBack={() => setView('create')}
             onRecovered={async (token, p) => {
               await enterPersonal(token, p)
               navigate('/dashboard', { replace: true })

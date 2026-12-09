@@ -116,10 +116,10 @@ Browser  → tampilkan pesan sukses, lonceng notifikasi ikut diperbarui
 - **iPhone (Safari):** tombol Share, lalu **Add to Home Screen**.
 
 ### Memulai (halaman `/mulai`)
-Muncul otomatis jika browser belum memilih mode.
-- **Coba Demo – Warung Bu Santi:** langsung masuk ke data contoh. Cocok untuk presentasi.
+Muncul otomatis jika browser belum punya warung, dan langsung menampilkan form **Buat Warung Saya**.
 - **Buat Warung Saya:** isi nama pemilik dan nama warung (telepon & alamat opsional). Warung dibuat kosong. Setelah itu halaman Profil menampilkan **kode pemulihan**.
-- **Punya kode pemulihan?** Tempel kode untuk membuka warung yang dibuat di browser/HP lain.
+- **Punya kode pemulihan?** (link di bawah form): tempel kode untuk membuka warung yang dibuat di browser/HP lain.
+- Pilihan "Coba Demo" **tidak ditampilkan** di halaman ini, karena versi demo (Warung Bu Santi) sudah tersedia di deployment Azure terpisah. Mode demo tetap ada di backend (header `X-Warung-Mode: demo`) dan dipakai oleh test otomatis.
 
 Tidak ada login atau password. Browser "mengingat" warungnya lewat kode (token) yang disimpan di `localStorage`.
 
