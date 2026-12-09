@@ -484,8 +484,9 @@ sequenceDiagram
 |---|---|---|
 | Resource group | `WARUNG-KITA_group` | |
 | App Service Plan | `warung-kita-plan` (Linux, **F1 Free**, Indonesia Central) | |
-| Backend | Web App `warung-kita-be` (Node 24 LTS, `npm start`) | https://warung-kita-be.azurewebsites.net |
-| Frontend | Web App `warung-kita-fe` (Node 24 LTS, `pm2 serve … --spa`) | https://warung-kita-fe.azurewebsites.net |
+| Backend | Web App `warung-kita-profil-be` (Node 24 LTS, `npm start`, `DATA_DIR=/home/data`) | https://warung-kita-profil-be.azurewebsites.net |
+| Frontend | Web App `warung-kita-profil-fe` (Node 24 LTS, `pm2 serve … --spa`) | https://warung-kita-profil-fe.azurewebsites.net |
+| Versi demo lama | `warung-kita-be` / `warung-kita-fe` (repo `Awan-PWA-AWS`, tanpa profil) | https://warung-kita-fe.azurewebsites.net |
 
 Environment variable backend: `CORS_ORIGIN`, `SCM_DO_BUILD_DURING_DEPLOYMENT=true`, `DATA_DIR=/home/data` (opsional: `MAX_WARUNGS`, `MAX_WARUNG_BYTES`, `PROFILE_CREATE_LIMIT`).
 `/home` di App Service Linux persisten dan tidak ditimpa zip deploy, sedangkan `/home/site/wwwroot` ditimpa. Jika backend di-scale out ke lebih dari 1 instance, `/home` dipakai bersama tetapi cache memori tiap instance bisa basi. Tetap pakai 1 instance (lihat panduan bagian 8).

@@ -7,10 +7,11 @@ Detail algoritma dan constraint ada di [`alur-sistem.md`](alur-sistem.md).
 
 | | URL |
 |---|---|
-| Aplikasi (frontend) | https://warung-kita-fe.azurewebsites.net |
-| API (backend) | https://warung-kita-be.azurewebsites.net |
-| Cek status API | https://warung-kita-be.azurewebsites.net/api/health |
-| Repository | https://github.com/maima5/Awan-PWA-AWS |
+| Aplikasi (frontend) | https://warung-kita-profil-fe.azurewebsites.net |
+| API (backend) | https://warung-kita-profil-be.azurewebsites.net |
+| Cek status API | https://warung-kita-profil-be.azurewebsites.net/api/health |
+| Repository | https://github.com/maima5/Awan-PWA-MultiWarung |
+| Versi demo lama (tanpa profil, data Bu Santi bersama) | https://warung-kita-fe.azurewebsites.net (repo `maima5/Awan-PWA-AWS`) |
 
 ---
 
@@ -36,13 +37,13 @@ Aplikasi berbentuk **PWA (Progressive Web App)**: dibuka lewat browser, tapi bis
 - **React Router 6** untuk navigasi antarhalaman, **axios** untuk memanggil API, **lucide-react** untuk ikon
 - Berbentuk **PWA** lewat `vite-plugin-pwa`: punya manifest, ikon, dan *service worker* sehingga bisa di-install ke HP/laptop
 - Mode gelap (night mode) dan tampilan responsif
-- Di-deploy di **Azure App Service** (`warung-kita-fe`)
+- Di-deploy di **Azure App Service** (`warung-kita-profil-fe`)
 
 ### 02 Web Service (Backend)
 - **Node.js + Express 5**, menyediakan **REST API** berformat JSON
 - Mengelola 7 entitas: Kategori, Barang, Pemasok, Pelanggan, Barang Masuk, Barang Keluar, Kasbon, ditambah **Profil warung**
 - Semua entitas punya operasi **CRUD**, dijalankan **per warung** (workspace)
-- Di-deploy di **Azure App Service** (`warung-kita-be`), runtime Node 24 LTS
+- Di-deploy di **Azure App Service** (`warung-kita-profil-be`), runtime Node 24 LTS
 - Dilengkapi 88 test otomatis (`npm test`): 73 test fitur (mode demo) + 15 test workspace/profil
 
 ### 03 Data
@@ -57,15 +58,15 @@ Aplikasi berbentuk **PWA (Progressive Web App)**: dibuka lewat browser, tapi bis
 - Langganan: **Azure for Students** (Telkom University)
 - Region: **Indonesia Central**
 - **App Service Plan** `warung-kita-plan`: Linux, tier **F1 (Free)**
-- Dua Web App dalam satu plan: `warung-kita-fe` (frontend) dan `warung-kita-be` (backend)
+- Web App versi ini: `warung-kita-profil-fe` (frontend) dan `warung-kita-profil-be` (backend). Satu plan yang sama juga berisi versi demo lama `warung-kita-fe` / `warung-kita-be`
 - Komunikasi lewat **HTTPS** (HTTPS-only aktif), dengan **CORS** yang hanya mengizinkan domain frontend
 
 ```mermaid
 flowchart TB
     subgraph Azure ["Microsoft Azure — Resource Group WARUNG-KITA_group (Indonesia Central)"]
       subgraph Plan ["App Service Plan: warung-kita-plan (Linux, F1 Free)"]
-        FE["Web App: warung-kita-fe<br/>File hasil build React (PWA)<br/>pm2 serve --spa"]
-        BE["Web App: warung-kita-be<br/>Node.js + Express 5<br/>REST API"]
+        FE["Web App: warung-kita-profil-fe<br/>File hasil build React (PWA)<br/>pm2 serve --spa"]
+        BE["Web App: warung-kita-profil-be<br/>Node.js + Express 5<br/>REST API"]
       end
     end
     BE --- MEM[("Mode demo<br/>in-memory dari seed.js")]
@@ -91,7 +92,7 @@ flowchart LR
 ```
 
 Langkahnya:
-1. Pemilik warung membuka `warung-kita-fe.azurewebsites.net` (atau ikon aplikasi yang sudah di-install).
+1. Pemilik warung membuka `warung-kita-profil-fe.azurewebsites.net` (atau ikon aplikasi yang sudah di-install).
 2. Server frontend mengirim file HTML, CSS, dan JavaScript hasil build React. Service worker menyimpan file ini supaya aplikasi tetap bisa dibuka saat sinyal jelek.
 3. Kode JavaScript **di browser** memanggil REST API backend lewat HTTPS, misalnya `GET /api/dashboard`. Server frontend tidak ikut meneruskan request ini. Setiap request membawa header penanda warung: `X-Warung-Mode: demo` atau `Authorization: Bearer <token>`.
 4. Backend memilih data warung sesuai header, memvalidasi request, lalu membaca atau mengubah data. Untuk warung pribadi, perubahan yang berhasil langsung ditulis ke file JSON-nya.
@@ -211,13 +212,13 @@ Deploy saat ini **manual** lewat Azure CLI, jadi push ke GitHub tidak otomatis m
 **Backend**
 ```powershell
 tar.exe -a -cf be.zip -C be src package.json package-lock.json
-az webapp deploy -g WARUNG-KITA_group -n warung-kita-be --src-path be.zip --type zip
+az webapp deploy -g WARUNG-KITA_group -n warung-kita-profil-be --src-path be.zip --type zip
 ```
 Azure menjalankan `npm install` sendiri (`SCM_DO_BUILD_DURING_DEPLOYMENT=true`), lalu `npm start`.
 
 **Sekali saja: folder data warung pribadi**
 ```powershell
-az webapp config appsettings set -g WARUNG-KITA_group -n warung-kita-be --settings DATA_DIR=/home/data
+az webapp config appsettings set -g WARUNG-KITA_group -n warung-kita-profil-be --settings DATA_DIR=/home/data
 ```
 Di App Service Linux, folder `/home` **persisten** (tetap ada saat restart, "tidur", dan deploy ulang). Sedangkan `/home/site/wwwroot` **ditimpa** setiap zip deploy, jadi data tidak boleh disimpan di sana. Backend membuat `/home/data/warungs/` dan `/home/data/tokens.json` sendiri saat warung pertama dibuat.
 Opsional: `MAX_WARUNGS` (default 200), `MAX_WARUNG_BYTES` (default 2 MB), `PROFILE_CREATE_LIMIT` (default 5 warung baru per IP per jam).
@@ -226,17 +227,17 @@ Opsional: `MAX_WARUNGS` (default 200), `MAX_WARUNG_BYTES` (default 2 MB), `PROFI
 ```powershell
 cd fe; npm run build; cd ..
 tar.exe -a -cf fe.zip -C fe/dist .
-az webapp deploy -g WARUNG-KITA_group -n warung-kita-fe --src-path fe.zip --type zip
+az webapp deploy -g WARUNG-KITA_group -n warung-kita-profil-fe --src-path fe.zip --type zip
 ```
 Gunakan `tar.exe` bawaan Windows, bukan `Compress-Archive` (hasilnya bermasalah di server Linux). Jangan commit file `.zip`.
 
 **Konfigurasi yang sudah diset**
 | Web App | Setting | Nilai |
 |---|---|---|
-| `warung-kita-be` | `CORS_ORIGIN` | `https://warung-kita-fe.azurewebsites.net,http://localhost:5173,http://localhost:4173` |
-| `warung-kita-be` | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `true` |
-| `warung-kita-be` | `DATA_DIR` | `/home/data` |
-| `warung-kita-fe` | Startup command | `pm2 serve /home/site/wwwroot --no-daemon --spa` |
+| `warung-kita-profil-be` | `CORS_ORIGIN` | `https://warung-kita-profil-fe.azurewebsites.net,http://localhost:5173,http://localhost:4173` |
+| `warung-kita-profil-be` | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `true` |
+| `warung-kita-profil-be` | `DATA_DIR` | `/home/data` |
+| `warung-kita-profil-fe` | Startup command | `pm2 serve /home/site/wwwroot --no-daemon --spa` |
 | keduanya | HTTPS Only | aktif |
 
 CORS backend mengizinkan header `Authorization` dan `X-Warung-Mode` (diatur di kode, tidak perlu setting Azure).
